@@ -256,7 +256,8 @@ class AgentDocumentDescriptionTest {
                 "- Liked (page 3): \"nice derivation\"\n" +
                 "- Disliked (page 5): \"beta is set to 0.1\" — Should be 0.05\n" +
                 "- Question (page 6): \"the learning rate\" — Why 0.1? (resolved)\n" +
-                "Liked and Disliked passages say what to keep and what to change; a change goes in a proposal.\n",
+                "Liked and Disliked passages say what to keep and what to change; a change goes in a proposal.\n" +
+                "Make proposals for my feedback above.\n",
             agentTextFeedbackSection(records, current),
         )
         // An open question asks for an answer, not an edit.
@@ -264,8 +265,8 @@ class AgentDocumentDescriptionTest {
         assertEquals(
             "Text feedback on this PDF version:\n" +
                 "- Question (page 6): \"the learning rate\" — Why 0.1?\n" +
-                "Answer each Question in your reply. A question asks you something; it is not a request to change the text, so " +
-                "make no proposal for it unless I ask for one.\n",
+                "A Question asks you something; it is not a request to change the text, so make no proposal for it unless I ask for one.\n" +
+                "Answer my questions above with agent notes (send_note, attached to this document).\n",
             agentTextFeedbackSection(listOf(open), current),
         )
         // Nothing given on the version on screen, or no version known: nothing is added.
@@ -273,13 +274,76 @@ class AgentDocumentDescriptionTest {
         assertEquals("", agentTextFeedbackSection(records, ""))
         // A drawing has no quote of its own: its comment says what it marks.
         val drawing = record(8, "neutral", "Drawing", "Arrow\nhere", current, 3, kind = "drawing", strokes = true)
-        assertEquals("Text feedback on this PDF version:\n- Drawing (page 3) — Arrow here\n",
+        assertEquals("Text feedback on this PDF version:\n- Drawing (page 3) — Arrow here\nMake proposals for my feedback above.\n",
             agentTextFeedbackSection(listOf(drawing), current))
         // A long quote is cut at 300 characters, as on the desktop.
         val long = record(7, "positive", "x".repeat(320), "", current, 1)
         assertEquals("Text feedback on this PDF version:\n- Liked (page 1): \"${"x".repeat(300)}…\"\n" +
-            "Liked and Disliked passages say what to keep and what to change; a change goes in a proposal.\n",
+            "Liked and Disliked passages say what to keep and what to change; a change goes in a proposal.\n" +
+            "Make proposals for my feedback above.\n",
             agentTextFeedbackSection(listOf(long), current))
+    }
+
+    @Test
+    fun aCommentsPicturesAreCountedAfterItsTextAsOnTheDesktop() {
+        // document-feedback.md §12: the agent gets the pictures from the document_feedback tool.
+        val current = "a".repeat(64)
+        fun record(id: Int, polarity: String, comment: String, pictures: Int, kind: String? = null,
+                   resolved: Boolean = false, textBox: Boolean = false) =
+            com.gitlab.mudlej.MjPdfReader.data.review.DocumentFeedback.parse(JsonObject().apply {
+                addProperty("schema_version", 1)
+                addProperty("feedback_id", "00000000-0000-4000-8000-00000000000$id")
+                addProperty("polarity", polarity)
+                kind?.let { addProperty("kind", it) }
+                addProperty("comment", comment)
+                addProperty("revision", 1)
+                addProperty("created_at", "2026-11-20T10:00:0${id}Z")
+                addProperty("updated_at", "2026-11-20T10:00:0${id}Z")
+                addProperty("deleted", false)
+                if (resolved) addProperty("resolved_at", "2026-11-20T11:00:00Z")
+                if (textBox) add("text_box", com.google.gson.JsonParser.parseString("{\"rect\":[0.1,0.1,0.4,0.2],\"font_size\":0.02}"))
+                if (pictures > 0) add("pictures", JsonArray().apply {
+                    repeat(pictures) { index ->
+                        add(com.gitlab.mudlej.MjPdfReader.data.review.DocumentFeedback.Picture(
+                            "${index + 1}".repeat(64), "image/jpeg", 2048, 1536).toJson())
+                    }
+                })
+                add("anchor", JsonObject().apply {
+                    addProperty("version", 1)
+                    add("quote", JsonObject().apply { addProperty("exact", if (textBox) "Text" else "the plot") })
+                    add("pdf", JsonObject().apply {
+                        addProperty("document_id", "c1e62ecc-2dfb-4259-97cc-e319b1186848")
+                        addProperty("pdf_sha256", current)
+                        add("regions", JsonArray().apply {
+                            add(JsonObject().apply {
+                                addProperty("page", 2)
+                                add("rect", JsonArray().apply { listOf(0.0, 0.0, 1.0, 1.0).forEach { add(it) } })
+                            })
+                        })
+                    })
+                })
+            })!!
+        val records = listOf(
+            record(1, "negative", "Draw it like this", 1),
+            record(2, "positive", "", 3),
+            record(3, "neutral", "Why this axis?", 2, kind = "question", resolved = true),
+            record(4, "neutral", "See my sketch", 1, kind = "text", textBox = true),
+            record(5, "positive", "No pictures", 0),
+        )
+        assertEquals(
+            "Text feedback on this PDF version:\n" +
+                "- Disliked (page 2): \"the plot\" — Draw it like this [1 picture: the Thoughts document_feedback tool shows it]\n" +
+                "- Liked (page 2): \"the plot\" [3 pictures: the Thoughts document_feedback tool shows them]\n" +
+                "- Question (page 2): \"the plot\" — Why this axis? [2 pictures: the Thoughts document_feedback tool shows them] (resolved)\n" +
+                "- Text box (page 2) — See my sketch [1 picture: the Thoughts document_feedback tool shows it]\n" +
+                "- Liked (page 2): \"the plot\" — No pictures\n" +
+                "Liked and Disliked passages say what to keep and what to change; a change goes in a proposal.\n" +
+                "Make proposals for my feedback above.\n",
+            agentTextFeedbackSection(records, current),
+        )
+        assertEquals("", agentPicturesNote(0))
+        assertEquals(" [1 picture: the Thoughts document_feedback tool shows it]", agentPicturesNote(1))
+        assertEquals(" [8 pictures: the Thoughts document_feedback tool shows them]", agentPicturesNote(8))
     }
 
     @Test

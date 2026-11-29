@@ -91,9 +91,8 @@ class LibraryAgentConversationsInstrumentedTest {
                     val capturing = object : ContextWrapper(activity) {
                         override fun startActivity(intent: Intent) { started += intent }
                     }
-                    pane = LibraryProjectPane(capturing, scope, functions, {}, {}, LibraryProjectStore(context, root)) {
-                        AgentConversations.visibleByProject(server, AgentConversations.pending())
-                    }
+                    pane = LibraryProjectPane(capturing, scope, functions, {}, {}, LibraryProjectStore(context, root),
+                        loadConversations = { AgentConversations.visibleByProject(server, AgentConversations.pending()) })
                     parent = LinearLayout(activity)
                     pane.render(emptyList(), SourceLinkedPdfIndexSnapshot())
                 }
@@ -177,7 +176,8 @@ class LibraryAgentConversationsInstrumentedTest {
             }
             ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
-                    val pane = LibraryProjectPane(activity, scope, functions, {}, {}, LibraryProjectStore(context, root)) { emptyMap() }
+                    val pane = LibraryProjectPane(activity, scope, functions, {}, {}, LibraryProjectStore(context, root),
+                        loadConversations = { emptyMap() })
                     pane.render(emptyList(), SourceLinkedPdfIndexSnapshot())
                     val parent = LinearLayout(activity)
                     fun bind(position: Int) = pane.onCreateViewHolder(parent, 0).also { pane.onBindViewHolder(it, position) }.row

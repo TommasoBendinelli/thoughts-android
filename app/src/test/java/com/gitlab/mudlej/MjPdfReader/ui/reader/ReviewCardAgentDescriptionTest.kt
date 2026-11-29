@@ -21,6 +21,27 @@ class ReviewCardAgentDescriptionTest {
     private fun agentText(fields: Map<String, String>, template: String = AgentPromptTemplates.DEFAULT_AGENT_TEMPLATE) =
         AgentPromptTemplates.render(template, fields)
 
+    @Test fun theCurrentReviewIsWrittenAsOnTheDesktop() {
+        assertEquals("", reviewCardCurrentReview(null, null))
+        val before = listOf("Unsure", "OK", "Glasses") to "  So I think I know,\n I mean, I have like a rough idea  "
+        // Before the answer shows: the before step only.
+        assertEquals("Current review (being given now, not saved yet):\n" +
+            "- Before seeing the answer: Unsure, OK, Glasses (note: So I think I know, I mean, I have like a rough idea)",
+            reviewCardCurrentReview(before, null))
+        // Then the review bar too, as ReviewOverview::currentReviewText writes it.
+        val after = ReviewCurrentAnswer(listOf("Recall" to listOf("Somewhat")), listOf("Tired"), "Other", "Again in: 6 weeks",
+            listOf("Recall: half of it", "Note: check the\nall-reduce"), listOf("Section note (Tensor parallelism): reread"))
+        assertEquals("Current review (being given now, not saved yet):\n" +
+            "- Before seeing the answer: Unsure, OK, Glasses (note: So I think I know, I mean, I have like a rough idea)\n" +
+            "- Recall: Somewhat\n- Other: Tired\n- Again in: 6 weeks\n- Notes:\n  - Recall: half of it\n  - Note: check the all-reduce\n" +
+            "- Section note (Tensor parallelism): reread",
+            reviewCardCurrentReview(before, after))
+        assertEquals("Current review (being given now, not saved yet):\n- Before seeing the answer: no tags\n- Tags: none\n- Again in: 3 days",
+            reviewCardCurrentReview(emptyList<String>() to "", ReviewCurrentAnswer(emptyList(), emptyList(), "Other", "Again in: 3 days")))
+        val fields = reviewCardPromptFields(document, id, "Q", "", listOf(3), emptyList(), null, currentReview = "Current review:\n- Again in: 3 days\n")
+        assertEquals("Current review:\n- Again in: 3 days", fields["current_review"])
+    }
+
     @Test fun sourceLinkedSingleSegmentReportsTheLinesInsideTheMarkers() {
         val tex = "\\section{Intro}\n" + // 1
             "\\ReviewCardMaskStart{$id}{0}%\n" + // 2

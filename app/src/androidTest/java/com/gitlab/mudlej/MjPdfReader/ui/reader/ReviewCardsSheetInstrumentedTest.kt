@@ -50,7 +50,7 @@ class ReviewCardsSheetInstrumentedTest {
         val items = listOf(
             ReviewCardsSheetItem("a", "How are projects discovered?", 0, "Page 1 · new", reviewable = true),
             ReviewCardsSheetItem("b", "How does BAR work?", 0, "Page 1 · Correct · due now", reviewable = true,
-                regions = mapOf(0 to listOf(android.graphics.RectF(.1f, .1f, .6f, .15f)))),
+                regions = mapOf(0 to listOf(android.graphics.RectF(.1f, .1f, .6f, .15f))), projectCard = true),
         )
         val context = instrumentation.targetContext
         // The sheet host only has room once a PDF is shown.
@@ -105,6 +105,9 @@ class ReviewCardsSheetInstrumentedTest {
                     binding.commentSheetHost.findViewById<android.widget.TextView>(R.id.reviewCardsTitle).text.toString())
                 val row = list()!!.getChildAt(1)
                 assertEquals("How does BAR work?", row.findViewById<android.widget.TextView>(R.id.reviewCardQuestion).text.toString())
+                // A project card shows a briefcase, a knowledge card the cards icon (18 Nov: all looked the same).
+                assertEquals("Project card", row.findViewById<android.widget.ImageView>(R.id.reviewCardKindIcon).contentDescription)
+                assertEquals("Knowledge card", list()!!.getChildAt(0).findViewById<android.widget.ImageView>(R.id.reviewCardKindIcon).contentDescription)
                 assertEquals(View.GONE, row.findViewById<View>(R.id.reviewCardReview).visibility)
                 row.performClick()
                 // Like the desktop sidebar, a tap only selects the card; the sheet stays open.

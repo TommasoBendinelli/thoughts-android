@@ -19,6 +19,11 @@
     <string name="review_card_details_kind_project" translatable="false">Project card, as its Project. It comes back at least once a week and at once when its passage changes.</string>
     <string name="review_card_details_kind_own_knowledge" translatable="false">Knowledge card, by its own choice</string>
     <string name="review_card_details_kind_knowledge" translatable="false">Knowledge card</string>
+    <!-- Add review card: ticked as the document's Projects give new cards; changing it gives the card a kind of its own. -->
+    <string name="manual_review_project_card" translatable="false">Project card</string>
+    <string name="review_card_kind_icon_project" translatable="false">Project card</string>
+    <string name="review_card_kind_icon_knowledge" translatable="false">Knowledge card</string>
+    <string name="manual_review_project_card_explanation" translatable="false">About work in progress: it comes back within a week, and again soon when its passage changes. Unticked, it is a knowledge card, spaced out as you learn it.</string>
     <!-- The interval cell of a project card: it comes back within a week whatever the interval. -->
     <string name="review_kind_interval_capped" translatable="false">%1$s chosen; a project card comes back within a week</string>
     <!-- Review tab: the two entries. -->

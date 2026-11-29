@@ -74,6 +74,15 @@
         <item name="actionModeCloseButtonStyle">@style/HomeActionModeCloseButton</item>
     </style>
 
+    <!-- Text feedback on a live page (LivePageFeedbackActivity): only its dialog shows, over the page. -->
+    <style name="LivePageFeedbackTheme" parent="@style/HomeTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
     <style name="ReviewColumnsTheme" parent="@style/HomeTheme">
         <item name="colorSurface">@android:color/white</item>
         <item name="colorOnSurface">@color/review_columns_text</item>
@@ -148,12 +157,18 @@
         <item name="popupMenuBackground">@drawable/chrome_popup_background</item>
     </style>
 
+    <!-- Menus open below their button, never over the bar: the ⋮ menu used to cover the note
+         arrows, so a tap meant for an arrow chose a menu item. -->
     <style name="CustomOverflowMenuStyle" parent="Widget.AppCompat.PopupMenu.Overflow">
         <item name="android:popupBackground">@drawable/chrome_popup_background</item>
+        <item name="overlapAnchor">false</item>
+        <item name="android:overlapAnchor">false</item>
     </style>
 
     <style name="CustomPopupMenuStyle" parent="Widget.AppCompat.PopupMenu">
         <item name="android:popupBackground">@drawable/chrome_popup_background</item>
+        <item name="overlapAnchor">false</item>
+        <item name="android:overlapAnchor">false</item>
     </style>
 
     <style name="ChromeDialogButton" parent="Widget.Material3.Button.TextButton.Dialog">

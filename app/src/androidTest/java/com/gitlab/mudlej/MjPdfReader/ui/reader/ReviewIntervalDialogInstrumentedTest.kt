@@ -59,6 +59,40 @@ class ReviewIntervalDialogInstrumentedTest {
         }
     }
 
+    // 18 Nov: a project card's picker offered 4 weeks and "Due 16 Dec", though it comes back within a week.
+    @Test fun aProjectCardIntervalStopsAtAWeek() {
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                var applied: ReviewInterval? = null
+                val dialog = createReviewIntervalDialog(activity, ReviewInterval(4, ReviewIntervalUnit.WEEKS),
+                    maxInterval = java.time.Duration.ofDays(7)) { applied = it }.also { it.show() }
+                val amount = dialog.findViewById<EditText>(R.id.amount)!!
+                val unit = dialog.findViewById<AutoCompleteTextView>(R.id.unit)!!
+                val apply = dialog.findViewById<View>(R.id.apply)!!
+                // The 4 weeks recorded earlier open as the longest interval offered.
+                assertEquals("1", amount.text.toString())
+                assertEquals("weeks", unit.text.toString())
+                assertTrue(apply.isEnabled)
+                assertEquals(listOf("minutes", "hours", "days", "weeks"), (0 until unit.adapter.count).map { unit.adapter.getItem(it).toString() })
+                amount.setText("2")
+                assertFalse(apply.isEnabled)
+                val due = dialog.findViewById<TextView>(R.id.due)!!.text.toString()
+                assertTrue(due, due.contains("within a week"))
+                amount.setText("1")
+                assertTrue(apply.isEnabled)
+                apply.performClick()
+                assertEquals(ReviewInterval(1, ReviewIntervalUnit.WEEKS), applied)
+
+                // A knowledge card's picker has no such limit.
+                val knowledge = createReviewIntervalDialog(activity, ReviewInterval(4, ReviewIntervalUnit.WEEKS)) {}.also { it.show() }
+                assertEquals("4", knowledge.findViewById<EditText>(R.id.amount)!!.text.toString())
+                assertTrue(knowledge.findViewById<View>(R.id.apply)!!.isEnabled)
+                assertEquals(5, knowledge.findViewById<AutoCompleteTextView>(R.id.unit)!!.adapter.count)
+                knowledge.dismiss()
+            }
+        }
+    }
+
     @Test fun skipDialogsDefaultToDueCardsAndCanIncludeFutureCards() {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->

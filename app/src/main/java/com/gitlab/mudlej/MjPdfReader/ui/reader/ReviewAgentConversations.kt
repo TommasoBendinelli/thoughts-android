@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 /**
  * The agent conversations linked to the card under review (thoughts-card-agent-conversations-SPEC.md
  * §5): the newest one as a line above Flip | Reveal | Set knowledge, all of them in a sheet opened
- * from the card's menu. The phone only reads them and removes them from the card; the Mac links.
+ * from that line when there are several (the card's menu no longer lists them, 22 Nov 2026). The phone only reads them and removes them from the card; the Mac links.
  *
  * The line never appears or disappears by itself while the user is setting knowledge ([frozen]):
  * a Sync that adds the first or removes the last conversation then waits until the answer is
@@ -63,7 +63,8 @@ internal class ReviewAgentConversations(
 
     init {
         binding.reviewAgentConversation.setOnClickListener {
-            conversations.firstOrNull()?.let { AgentConversationLinks.openOrExplain(activity, it.record) }
+            if (conversations.size > 1) showList()
+            else conversations.firstOrNull()?.let { AgentConversationLinks.openOrExplain(activity, it.record) }
         }
         binding.reviewAgentConversation.setOnLongClickListener {
             conversations.firstOrNull()?.let(::conversationMenu)
@@ -160,7 +161,7 @@ internal class ReviewAgentConversations(
             },
         ).joinToString(" · ")
 
-    /** The card menu's "Agent conversations (N)": every conversation, newest first. */
+    /** Every conversation of the card, newest first: the line's tap when there are several. */
     fun showList() {
         if (conversations.isEmpty()) return
         dialog?.dismiss()

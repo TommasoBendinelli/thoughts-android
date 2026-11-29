@@ -1023,6 +1023,51 @@ class OfflineSourceBundleStoreTest {
         assertEquals(1, removals)
     }
 
+    /** A card deleted with its text on the phone, applied by the server, then the server changed the file again. */
+    private fun reviewEditThenServerChange(adopt: Boolean): Pair<OfflineSourceBundleStore, String> {
+        val path = "docs-sample/tex/source/main.tex"
+        val store = OfflineSourceBundleStore(staging, working, privateDirectory)
+        publishBundle(path, "intro\ncard passage\noutro\n", "/workspace/main.tex", gzip(syncTex("/workspace/main.tex")))
+        assertNotNull(store.importLatest())
+        val objects = File(root, "review-source-objects").apply { mkdirs() }
+        val after = "intro\noutro\n"
+        val afterSha = sha256(after.toByteArray())
+        File(objects, afterSha).writeText(after)
+        assertTrue(store.writeWorkingContents(path, after))
+        store.recordLocalReviewChange(path, afterSha)
+        if (adopt) assertTrue(store.adoptAcceptedReviewChange(path, afterSha, objects))
+        publishBundle(path, "intro\ncard passage, restored\noutro\n", "/workspace/main.tex", gzip(syncTex("/workspace/main.tex")))
+        assertNotNull(store.importLatest())
+        return store to path
+    }
+
+    @Test
+    fun aReviewEditTheServerAppliedIsTheBaseForTheServersNextChange() {
+        // 28 Nov 2026: the phone kept its old base, so the server's next change clashed with its own edit.
+        val (before, beforePath) = reviewEditThenServerChange(adopt = false)
+        assertEquals(listOf(beforePath), before.sourceFilesNeedingMerge())
+        SourceProjectionMemoryCache.clear(); root.deleteRecursively(); setUp()
+        val (store, path) = reviewEditThenServerChange(adopt = true)
+        assertTrue(store.sourceFilesNeedingMerge().isEmpty())
+        assertEquals("intro\ncard passage, restored\noutro\n", File(working, path).readText())
+    }
+
+    @Test
+    fun aReviewEditIsNotTheBaseWhileATexDraftWaitsOrItsTextIsMissing() {
+        val path = "docs-sample/tex/source/main.tex"
+        val store = OfflineSourceBundleStore(staging, working, privateDirectory)
+        publishBundle(path, "base\n", "/workspace/main.tex", gzip(syncTex("/workspace/main.tex")))
+        assertNotNull(store.importLatest())
+        val objects = File(root, "review-source-objects").apply { mkdirs() }
+        // The edit's text was never kept here: nothing to stand on.
+        assertTrue(!store.adoptAcceptedReviewChange(path, "d".repeat(64), objects))
+        // A TeX draft waits on the file: its base stays.
+        val after = "edited\n"
+        File(objects, sha256(after.toByteArray())).writeText(after)
+        store.recordQueued(path, java.util.UUID.randomUUID().toString(), 1, sha256(after.toByteArray()))
+        assertTrue(!store.adoptAcceptedReviewChange(path, sha256(after.toByteArray()), objects))
+    }
+
     private fun mergeFixture(queuePhoneEdit: Boolean = false): Pair<OfflineSourceBundleStore, SourceEditQueue> {
         val path = "docs-sample/tex/source/main.tex"
         val store = OfflineSourceBundleStore(staging, working, privateDirectory)

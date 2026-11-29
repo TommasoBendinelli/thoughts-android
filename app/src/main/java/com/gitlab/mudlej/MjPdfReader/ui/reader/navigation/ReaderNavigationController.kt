@@ -63,6 +63,14 @@ class ReaderNavigationController(
     reviewCardsSheetOpenChanged: (Boolean) -> Unit,
     openRetiredReviewCard: (ReviewCardsSheetItem) -> Unit = {},
     mergeReviewCards: (suspend (List<ReviewCardsSheetItem>, String, String) -> ReviewCardsSheetMergeOutcome)? = null,
+    /** The open document's reading overlays, for the Overlay tab; null before the reader made them. */
+    readingOverlays: () -> com.gitlab.mudlej.MjPdfReader.ui.reader.ReadingOverlayController? = { null },
+    /** The document the Overlay tab's Copy request names; null when an agent cannot mark it. */
+    readingOverlayRequestDocument: () -> com.gitlab.mudlej.MjPdfReader.ui.reader.ReadingOverlayRequestDocument? = { null },
+    /** The open PDF as the Agent notes sheet finds its notes; null when it has no Library identity. */
+    agentNotesDocument: () -> com.gitlab.mudlej.MjPdfReader.ui.reader.ReaderAgentNotesDocument? = { null },
+    /** The 0-based page on screen for the Agent notes sheet; null when pages do not count. */
+    agentNotesPage: () -> Int? = { null },
 ) {
 
     private val renderUri get() = pdf.renderUri ?: pdf.uri
@@ -78,7 +86,7 @@ class ReaderNavigationController(
 
     private val commentsSheet: CommentsSheetController = CommentsSheetController(
         activity, binding, scope, { renderUri }, { pdf.name },
-        { contentsSheet.dismiss(); reviewCardsSheet.dismiss(); beforeShowContents() },
+        { contentsSheet.dismiss(); reviewCardsSheet.dismiss(); overlaysSheet.dismiss(); agentNotesSheet.dismiss(); beforeShowContents() },
         { comment, proposal ->
             historyManager.recordJump(ReaderHistoryManager.Origin.BOOKMARK, comment.pageIndex)
             resetSearchResultState()
@@ -89,10 +97,28 @@ class ReaderNavigationController(
 
     private val reviewCardsSheet: ReviewCardsSheetController = ReviewCardsSheetController(
         activity, binding, scope,
-        { contentsSheet.dismiss(); commentsSheet.dismiss(); beforeShowContents() },
+        { contentsSheet.dismiss(); commentsSheet.dismiss(); overlaysSheet.dismiss(); agentNotesSheet.dismiss(); beforeShowContents() },
         loadReviewCards, highlightReviewCard, openReviewCard, reviewCardsSheetOpenChanged, openRetiredReviewCard,
         mergeReviewCards,
     )
+
+    /** The Overlay tab (reading-overlays.md §4), in the same sheet host as Comments and Cards. */
+    private val overlaysSheet: com.gitlab.mudlej.MjPdfReader.ui.reader.ReadingOverlaysSheetController =
+        com.gitlab.mudlej.MjPdfReader.ui.reader.ReadingOverlaysSheetController(
+            activity, binding,
+            { contentsSheet.dismiss(); commentsSheet.dismiss(); reviewCardsSheet.dismiss(); agentNotesSheet.dismiss(); beforeShowContents() },
+            readingOverlays,
+            readingOverlayRequestDocument,
+        )
+
+    /** The agent notes about the open PDF, in the same sheet host. */
+    private val agentNotesSheet: com.gitlab.mudlej.MjPdfReader.ui.reader.ReaderAgentNotesSheetController =
+        com.gitlab.mudlej.MjPdfReader.ui.reader.ReaderAgentNotesSheetController(
+            activity, binding, scope,
+            { contentsSheet.dismiss(); commentsSheet.dismiss(); reviewCardsSheet.dismiss(); overlaysSheet.dismiss(); beforeShowContents() },
+            agentNotesDocument,
+            agentNotesPage,
+        )
 
     fun search(query: String, preferredPage: Int = 0) {
         searchNavigationController.search(query, preferredPage)
@@ -109,9 +135,19 @@ class ReaderNavigationController(
         }
     }
 
-    fun showTableOfContents() { commentsSheet.dismiss(); reviewCardsSheet.dismiss(); contentsSheet.show() }
+    fun showTableOfContents() {
+        commentsSheet.dismiss(); reviewCardsSheet.dismiss(); overlaysSheet.dismiss(); agentNotesSheet.dismiss(); contentsSheet.show()
+    }
 
     fun showReviewCards() = reviewCardsSheet.show()
+
+    /** The Overlay tab; with [overlayId] on that overlay (an overlay= link). */
+    fun showReadingOverlays(overlayId: String? = null) = overlaysSheet.show(overlayId)
+
+    val readingOverlaysShowing: Boolean get() = overlaysSheet.isShowing
+
+    /** The agent notes about the open PDF (the reader menu's Agent notes). */
+    fun showAgentNotes() = agentNotesSheet.show()
 
     /** After a Sync: the open Review Cards sheet reads its cards again (a merge shows as one card). */
     fun refreshReviewCards() = reviewCardsSheet.refresh()
@@ -119,14 +155,17 @@ class ReaderNavigationController(
     fun dismissTableOfContents(): Boolean {
         val commentsClosed = commentsSheet.dismiss()
         val reviewCardsClosed = reviewCardsSheet.dismiss()
-        return contentsSheet.dismiss() || commentsClosed || reviewCardsClosed
+        val overlaysClosed = overlaysSheet.dismiss()
+        val agentNotesClosed = agentNotesSheet.dismiss()
+        return contentsSheet.dismiss() || commentsClosed || reviewCardsClosed || overlaysClosed || agentNotesClosed
     }
 
-    fun handleTableOfContentsBack(): Boolean =
-        reviewCardsSheet.handleBack() || commentsSheet.handleBack() || contentsSheet.handleBack()
+    fun handleTableOfContentsBack(): Boolean = agentNotesSheet.handleBack() ||
+        overlaysSheet.handleBack() || reviewCardsSheet.handleBack() || commentsSheet.handleBack() || contentsSheet.handleBack()
 
     fun onDocumentLoaded() {
         contentsSheet.onDocumentLoaded(); commentsSheet.onDocumentLoaded(); reviewCardsSheet.onDocumentLoaded()
+        overlaysSheet.onDocumentLoaded(); agentNotesSheet.onDocumentLoaded()
     }
 
     fun showGoToPageGrid() {
@@ -188,6 +227,7 @@ class ReaderNavigationController(
 
     fun onPageChanged(pageIndex: Int) {
         contentsSheet.onPageChanged(pageIndex)
+        agentNotesSheet.onPageChanged()
         historyManager.onPageChanged(pageIndex)
         onPageDisplayed(pageIndex)
     }
@@ -204,14 +244,18 @@ class ReaderNavigationController(
         searchNavigationController.reset()
     }
 
-    fun resetTableOfContentsState() { contentsSheet.reset(); commentsSheet.reset(); reviewCardsSheet.reset() }
+    fun resetTableOfContentsState() {
+        contentsSheet.reset(); commentsSheet.reset(); reviewCardsSheet.reset(); overlaysSheet.dismiss(); agentNotesSheet.dismiss()
+    }
 
     fun saveState(outState: Bundle) {
         contentsSheet.saveState(outState); commentsSheet.saveState(outState); reviewCardsSheet.saveState(outState)
+        overlaysSheet.saveState(outState); agentNotesSheet.saveState(outState)
     }
 
     fun restoreState(savedState: Bundle) {
         contentsSheet.restoreState(savedState); commentsSheet.restoreState(savedState); reviewCardsSheet.restoreState(savedState)
+        overlaysSheet.restoreState(savedState); agentNotesSheet.restoreState(savedState)
     }
 
     fun handleUserBookmarksResult(resultCode: Int, intent: Intent?) {

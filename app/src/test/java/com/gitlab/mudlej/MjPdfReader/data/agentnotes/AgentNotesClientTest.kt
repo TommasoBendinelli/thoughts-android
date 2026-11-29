@@ -180,6 +180,37 @@ class AgentNotesClientTest {
         assertTrue(receipt.headers["content-type"].orEmpty().startsWith("application/json"))
     }
 
+    @Test fun aNoteOfWordsAloneIsShownAsACardOfItsWordsWithoutAsking() {
+        // The desktop's New Note with no document open (server agent_note_text_pages_v1): no image
+        // on the server, a card of its words on the phone, and no request for an image.
+        val server = server { Reply(404, "application/json", "{}".toByteArray()) }
+        val words = """
+            {"note_id":"n-9","sequence":9,"created_at":"2026-11-29T12:00:00Z","sender_device_id":"thoughts-mac",
+             "title":"A question","message":"Why does the reward drop?","media_type":null,"image_width":null,
+             "image_height":null,"image_bytes":null,"image_sha256":null,"image_url":null,"document_id":null,
+             "document_filename":null,"review_card_id":null,"review_question":null,
+             "origin":{"kind":"phone_page","device":"mac"},"delivered_at":null,"delivered_device_id":null,
+             "opened_at":null,"deleted":false,
+             "replies":[{"reply_id":"r-9","sequence":10,"note_id":"n-9","device_id":"phone","created_at":"2026-11-29T12:05:00Z",
+               "media_type":null,"image_width":null,"image_height":null,"image_bytes":null,"image_sha256":null,
+               "image_url":null,"strokes_url":null,"stroke_count":0,"message":"And on the test split?"}]}
+        """.trimIndent()
+        val note = AgentNote.fromJson(JsonParser.parseString(words).asJsonObject)
+        assertFalse(note.hasPicture)
+        assertFalse(note.replies.single().hasPicture)
+        val drawn = mutableListOf<Pair<String, String>>()
+        val client = AgentNotesClient(
+            config = { ThoughtsServerConfig(server.baseUrl, "device-token") },
+            wordsCard = { title, text -> drawn += title to text; byteArrayOf(1, 2, 3) },
+        )
+        assertArrayEquals(byteArrayOf(1, 2, 3), client.downloadImage(note))
+        assertArrayEquals(byteArrayOf(1, 2, 3), client.downloadReplyImage(note.replies.single()))
+        assertEquals(listOf("A question" to "Why does the reward drop?", "" to "And on the test split?"), drawn)
+        assertTrue(server.requests.isEmpty())
+        // A note with a picture is downloaded as always.
+        assertTrue(AgentNote.fromJson(JsonParser.parseString(noteJson("n-1", 1)).asJsonObject).hasPicture)
+    }
+
     @Test fun downloadsTheImageAndRefusesOneAboveTheLimit() {
         val png = Random(1).nextBytes(1000)
         val server = server { Reply(200, "image/png", png) }

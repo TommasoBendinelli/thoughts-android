@@ -40,6 +40,8 @@ data class AgentNoteFilter(val reviewCardId: String? = null, val documentId: Str
 /**
  * Merges the server's list (null when unreachable) with the phone's cache: every note of either,
  * the server's record winning for metadata (receipts, replies), deleted notes dropped; newest first.
+ * Reading overlay mark notes are opened from their marks and never listed, nor are pages of Copy for agent's text
+ * ([AgentNote.isCopyForAgentPage]): those are for an agent.
  * When [serverComplete] (the server returned fewer notes than asked for), a cached note the server
  * no longer lists was deleted elsewhere and is dropped too, unless a reply to it still waits to be sent.
  */
@@ -53,11 +55,11 @@ fun mergeAgentNotes(
     val localIds = local.map { it.noteId }.toSet()
     val serverIds = server?.map { it.noteId }?.toSet()
     val byId = LinkedHashMap<String, AgentNote>()
-    local.filter(filter::matches).filter { note ->
+    local.filter { filter.matches(it) && !it.isOverlayMark && !it.isCopyForAgentPage }.filter { note ->
         serverIds == null || !serverComplete || note.noteId in serverIds ||
             localReplies[note.noteId].orEmpty().any { it.pending }
     }.forEach { byId[it.noteId] = it }
-    server?.filter(filter::matches)?.forEach { note ->
+    server?.filter { filter.matches(it) && !it.isOverlayMark && !it.isCopyForAgentPage }?.forEach { note ->
         if (note.deleted) byId.remove(note.noteId) else byId[note.noteId] = note
     }
     return byId.values.map { note ->
@@ -90,7 +92,8 @@ fun agentNoteSampleSize(width: Int, height: Int, maxPixels: Long): Int {
  * in the order they were sent (oldest first, so › goes to the next one sent), deleted ones left out.
  */
 fun arrowNotes(notes: List<AgentNote>, current: AgentNote): List<AgentNote> {
-    val kept = notes.filter { !it.deleted }
+    // A mark's note is reached from its mark, and Copy for agent's text is for the agent: the arrows step onto neither.
+    val kept = notes.filter { !it.deleted && ((!it.isOverlayMark && !it.isCopyForAgentPage) || it.noteId == current.noteId) }
         .let { found -> if (found.any { it.noteId == current.noteId }) found else found + current }
     return kept.sortedWith(compareBy<AgentNote> { it.createdAt }.thenBy { it.sequence })
 }

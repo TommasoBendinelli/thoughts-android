@@ -26,7 +26,7 @@ class ThoughtsSyncForegroundService : Service() {
         }
         // Completion can race a visible activity's asynchronous recovery check.
         Thread({
-            if (SyncOperationStore(this).pendingOperations().isEmpty()) stopSelfResult(startId)
+            if (SyncOperationStore(this).pendingOperations().none(::isWorkingSyncOperation)) stopSelfResult(startId)
         }, "thoughts-foreground-idle-check").start()
         return START_NOT_STICKY
     }

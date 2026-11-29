@@ -195,9 +195,13 @@ internal fun agentDocumentDescription(
  * (agentVersionFeedback): "Text feedback on this PDF version:" and one line per record of the
  * document given on the PDF with SHA-256 [pdfSha256] (marked on it, or last saved while it was on
  * screen), oldest first: `- Kind (page N): "quote" — comment`, with " (resolved)" on a closed
- * question; a drawing or a text box has no quote of its own (`- Text box (page N) — text`). Feedback
+ * question; a drawing or a text box has no quote of its own (`- Text box (page N) — text`). A comment
+ * with pictures says how many after its text ([agentPicturesNote]). Feedback
  * given on another version is left out, even where the reader finds its passage, and so is every
- * comment (kind other), which is the reader's own. Empty when there is none.
+ * comment (kind other), which is the reader's own. So is feedback given on a load of a live page the
+ * PDF links: each load is a version of the page and none is shown in the reader
+ * ([com.gitlab.mudlej.MjPdfReader.data.review.DocumentFeedback.fromEarlierLoad], html-live-pages.md
+ * §2.1). Empty when there is none.
  */
 internal fun agentTextFeedbackSection(
     records: List<com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback.Feedback>,
@@ -209,7 +213,11 @@ internal fun agentTextFeedbackSection(
             com.gitlab.mudlej.MjPdfReader.data.review.ReviewVersionStamp.of(record.payload)?.pdfSha256
                 ?.equals(pdfSha256, ignoreCase = true) == true
     // A comment follows the text on every version and is the reader's own: it never goes to agents.
-    val given = records.filter { !it.deleted && it.kind != com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback.Kind.OTHER && givenOnVersion(it) }.sortedWith(compareBy({ it.createdAt }, { it.id }))
+    val given = records.filter {
+        !it.deleted && it.kind != com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback.Kind.OTHER && givenOnVersion(it) &&
+            // A live page's load is a version of the page, and no load is shown here (html-live-pages.md §2.1).
+            !com.gitlab.mudlej.MjPdfReader.data.review.DocumentFeedback.fromEarlierLoad(it)
+    }.sortedWith(compareBy({ it.createdAt }, { it.id }))
     if (given.isEmpty()) return ""
     val whitespace = Regex("\\s+")
     val lines = mutableListOf("Text feedback on this PDF version:")
@@ -221,7 +229,9 @@ internal fun agentTextFeedbackSection(
             com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback.Kind.TEXT -> "Text box"
             null -> if (record.polarity == com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback.Polarity.NEGATIVE) "Disliked" else "Liked"
         }
-        val page = record.regions.firstOrNull()?.page?.takeIf { it > 0 }?.let { " (page $it)" }.orEmpty()
+        // Feedback made in an HTML page the PDF links (document-feedback.md §8) names the page instead.
+        val page = record.htmlAttachmentPath?.takeIf { record.isInHtmlAttachment }?.let { " (in the HTML page $it)" }
+            ?: record.regions.firstOrNull()?.page?.takeIf { it > 0 }?.let { " (page $it)" }.orEmpty()
         var quote = record.exact.replace(whitespace, " ").trim()
         if (quote.codePointCount(0, quote.length) > MAX_AGENT_QUOTE) {
             quote = quote.substring(0, quote.offsetByCodePoints(0, MAX_AGENT_QUOTE)) + "…"
@@ -229,19 +239,46 @@ internal fun agentTextFeedbackSection(
         var line = if (record.isPageMark) "- $kind$page" else "- $kind$page: \"$quote\""
         val comment = record.comment.replace(whitespace, " ").trim()
         if (comment.isNotEmpty()) line += " — $comment"
+        // A drawing is its strokes: only a comment has pictures (document-feedback.md §12).
+        if (!record.isDrawing) line += agentPicturesNote(record.pictures.size)
         if (record.kind != null && record.resolvedAt != null) line += " (resolved)"
         lines += line
     }
-    // What each kind asks of the agent: a question wants an answer, not an
-    // edit; likes and dislikes are what to keep and what to change. As on the desktop.
-    if (given.any { it.kind == com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback.Kind.QUESTION && it.resolvedAt == null }) {
-        lines += "Answer each Question in your reply. A question asks you something; it is not a request to change the text, so " +
-            "make no proposal for it unless I ask for one."
+    // What each kind asks of the agent: a question wants an answer, not an edit; likes and
+    // dislikes are what to keep and what to change. The last line is the request: proposals for
+    // the feedback, agent notes for the questions, so the text asks the same whether it is pasted
+    // or sent with Send to Agent. As on the desktop.
+    val openQuestion = given.any { it.kind == com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback.Kind.QUESTION && it.resolvedAt == null }
+    val likes = given.any { it.kind == null }
+    val marks = given.any {
+        it.kind == com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback.Kind.DRAWING ||
+            it.kind == com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback.Kind.TEXT
     }
-    if (given.any { it.kind == null }) {
+    if (openQuestion) {
+        lines += "A Question asks you something; it is not a request to change the text, so make no proposal for it unless I ask for one."
+    }
+    if (likes) {
         lines += "Liked and Disliked passages say what to keep and what to change; a change goes in a proposal."
     }
+    val changes = likes || marks
+    when {
+        changes && openQuestion ->
+            lines += "Make proposals for my feedback above, and answer my questions with agent notes (send_note, attached to this document)."
+        changes -> lines += "Make proposals for my feedback above."
+        openQuestion -> lines += "Answer my questions above with agent notes (send_note, attached to this document)."
+    }
     return lines.joinToString("\n") + "\n"
+}
+
+/**
+ * What a feedback line of Copy for agent says of its comment's pictures, in the desktop's words: the
+ * agent gets them from the connector's document_feedback tool (document-feedback.md §12). Empty
+ * without pictures.
+ */
+internal fun agentPicturesNote(count: Int): String = when {
+    count <= 0 -> ""
+    count == 1 -> " [1 picture: the Thoughts document_feedback tool shows it]"
+    else -> " [$count pictures: the Thoughts document_feedback tool shows them]"
 }
 
 /** Quotes longer than this many characters are cut, as the desktop cuts them. */

@@ -98,6 +98,8 @@
     <string name="review_before_summary">Before: %1$s · Tap to change</string>
     <string name="review_before_summary_note">Before: %1$s — %2$s · Tap to change</string>
     <string name="review_before_nothing">nothing picked</string>
+    <!-- The card shown was answered on another device (its before step is shared live); the review goes on. -->
+    <string name="review_answered_elsewhere">Answered on another device</string>
     <!-- The agent's recall prediction, shown once the answer is shown. -->
     <string name="review_agent_predicting">Agent: predicting…</string>
     <string name="review_agent_predicted">Agent predicted: %1$s</string>

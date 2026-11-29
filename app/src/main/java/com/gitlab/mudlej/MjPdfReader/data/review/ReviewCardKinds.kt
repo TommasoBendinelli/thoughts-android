@@ -277,6 +277,18 @@ internal fun reviewKindDueAt(record: JsonObject, events: Iterable<JsonObject>, p
 }
 
 /**
+ * Add review card's "Project card" box: the kind to record for the card just made when the box says
+ * [projectCard] and the document's Projects gave new cards [followedKind] when the box was shown
+ * (ticked for `project`). Null when the two agree, so the card keeps following its Projects, and
+ * when that kind was never worked out (the box was not offered).
+ */
+internal fun reviewNewCardKindChoice(projectCard: Boolean, followedKind: String?): String? {
+    if (followedKind !in ReviewKinds.KINDS) return null
+    val chosen = if (projectCard) ReviewKinds.PROJECT else ReviewKinds.KNOWLEDGE
+    return chosen.takeIf { it != followedKind }
+}
+
+/**
  * A kind event (section 2.1): schema 3, a random event id, the card, the kind (`knowledge`,
  * `project` or `follow_project`), the moment of the choice and this device. No rating, tags,
  * skip, interval or retraction, so no client reads it as an answer, a skip or a retraction.

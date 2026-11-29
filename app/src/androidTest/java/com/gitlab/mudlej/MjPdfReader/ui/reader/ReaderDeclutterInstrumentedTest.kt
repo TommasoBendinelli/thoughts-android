@@ -29,6 +29,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -136,8 +137,8 @@ class ReaderDeclutterInstrumentedTest {
                 val bar = binding.studyPageBar
 
                 awaitUi("PDF loaded") { binding.pdfView.pageCount > 0 }
-                // Outside a review the agent bar is shown in full, as before.
-                awaitUi("Full agent bar while reading") { bar.root.isShown && bar.studyPageFull.isShown && !bar.studyPageCollapsedRow.isShown }
+                // The agent bar under the page is gone (28 Nov 2026): Open in Agent Notes in the long-press menu instead.
+                scenario.onActivity { assertEquals(View.GONE, bar.root.visibility) }
                 scenario.onActivity { activity ->
                     controller = ReviewSessionController(activity, binding,
                         DocumentState(uri = Uri.fromFile(pdf), annotationPdfSha256 = hash, documentId = documentId), store)
@@ -159,8 +160,7 @@ class ReaderDeclutterInstrumentedTest {
                     // The rating row is still there to answer.
                     assertTrue(binding.reviewNextButton.isShown)
                 }
-                // The agent bar is folded into its button above the card.
-                awaitUi("Agent bar folded") { bar.studyPageCollapsedRow.isShown && !bar.studyPageFull.isShown }
+                scenario.onActivity { assertEquals(View.GONE, bar.root.visibility) }
                 screenshot("1-compact")
 
                 // The arrow shows the details and the whole question; the choice is kept.
@@ -172,12 +172,6 @@ class ReaderDeclutterInstrumentedTest {
                 scenario.onActivity { assertTrue(binding.reviewQuestion.performClick()) }
                 awaitUi("Compact again") { !binding.reviewDetails.isShown && binding.reviewQuestion.maxLines == 2 }
 
-                // The Agent button opens the full bar; its arrow folds it back.
-                scenario.onActivity { assertTrue(bar.studyPageExpand.performClick()) }
-                awaitUi("Agent bar opened") { bar.studyPageFull.isShown && bar.studyPageCollapse.isShown && !bar.studyPageCollapsedRow.isShown }
-                screenshot("3-agent-bar-open")
-                scenario.onActivity { assertTrue(bar.studyPageCollapse.performClick()) }
-                awaitUi("Agent bar folded again") { bar.studyPageCollapsedRow.isShown && !bar.studyPageFull.isShown }
 
                 // A selection in the answer: one row (feedback, Copy, ⋯); ⋯ shows the colours and the rest.
                 val region = RectF(45f / 600, (165f + paint.ascent()) / 800, (45f + paint.measureText(firstLine)) / 600,
@@ -185,7 +179,11 @@ class ReaderDeclutterInstrumentedTest {
                 scenario.onActivity { assertTrue(binding.pdfView.startTextSelectionCovering(listOf(0), listOf(region))) }
                 awaitUi("One-row selection menu") { binding.textSelectionActionCard.isShown && binding.textSelectionMoreButton.isShown }
                 scenario.onActivity {
-                    assertTrue(binding.textSelectionFeedbackLikeButton.isShown)
+                    assertTrue(binding.textSelectionFeedbackButton.isShown)
+                    // In a card's answer the Feedback editor has its own text: no Comment… (28 Nov 2026).
+                    assertEquals(View.GONE, binding.textSelectionFeedbackCommentButton.visibility)
+                    // Question… asks about the document (card feedback has no questions).
+                    assertTrue(binding.textSelectionFeedbackQuestionButton.isShown)
                     assertTrue(binding.textSelectionCopyButton.isShown)
                     listOf(binding.textSelectionStrikethroughButton, binding.textSelectionShareButton, binding.textSelectionNoteButton,
                         binding.textSelectionReadAloudButton).forEach { assertEquals(View.GONE, it.visibility) }
@@ -207,11 +205,26 @@ class ReaderDeclutterInstrumentedTest {
                 awaitUi("One row again") { binding.textSelectionMoreButton.isShown && !binding.textSelectionStrikethroughButton.isShown }
                 scenario.onActivity { binding.pdfView.clearTextSelection() }
 
-                // After the review the agent bar is shown in full again.
+                // After the review the agent bar stays away.
                 scenario.onActivity {
                     ReviewSessionController::class.java.getDeclaredMethod("endReview").apply { isAccessible = true }.invoke(controller)
                 }
-                awaitUi("Full agent bar after the review") { bar.studyPageFull.isShown && !bar.studyPageCollapsedRow.isShown }
+                scenario.onActivity { assertEquals(View.GONE, bar.root.visibility) }
+
+                // Open in Agent Notes (the long-press menu's action) opens the page pressed in the note screen.
+                var openInAgentNotes: ((Float, Float) -> Unit)? = null
+                scenario.onActivity { activity ->
+                    val reader = MainActivity::class.java.getDeclaredField("reader").apply { isAccessible = true }.get(activity)
+                    openInAgentNotes = (reader as ReaderComposition).inlineAnnotationActionController.openInAgentNotes
+                }
+                assertNotNull(openInAgentNotes)
+                val monitor = instrumentation.addMonitor(
+                    com.gitlab.mudlej.MjPdfReader.ui.agentnotes.AgentNoteActivity::class.java.name, null, false)
+                scenario.onActivity { openInAgentNotes!!.invoke(binding.pdfView.width / 2f, binding.pdfView.height / 3f) }
+                val opened = instrumentation.waitForMonitorWithTimeout(monitor, 15_000)
+                assertNotNull("Agent Notes opened with the page", opened)
+                opened?.finish()
+                instrumentation.removeMonitor(monitor)
             }
         } finally {
             preferences.edit().putBoolean(PAGE_TOOLS_KEY, previousPageTools).remove(DETAILS_KEY).commit()

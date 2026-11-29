@@ -279,4 +279,23 @@ class CommentCatalogueTest {
             root.deleteRecursively()
         }
     }
+
+    /** A PDF placement of a comment copied from a shared Project names the other person (project-links.md §15.4). */
+    @Test
+    fun sharedCopiesShowTheOtherPersonsUsername() {
+        val root = Files.createTempDirectory("comment-catalogue").toFile()
+        try {
+            File(root, "paper_comments.jsonl").writeText(
+                """
+                {"id":"theirs","revision":1,"page":1,"updated_at":"2026-11-27T10:00:00Z","author":"Laptop account","shared_author":{"username":"alex"},"contents":"their note"}
+                {"id":"mine","revision":1,"page":1,"updated_at":"2026-11-27T11:00:00Z","author":"Me","contents":"my note"}
+                """.trimIndent() + "\n"
+            )
+            val catalogue = CommentCatalogue(root)
+            assertEquals(mapOf("theirs" to "alex", "mine" to "Me"), catalogue.commentsFor("paper").associate { it.id to it.author })
+            assertTrue(catalogue.metadataFor("paper").searchableText.contains("alex"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

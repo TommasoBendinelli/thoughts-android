@@ -61,6 +61,8 @@ class ConfigurableActionResolver(
         val userNotes: () -> Unit,
         val reviewCards: () -> Unit,
         val agentEdits: () -> Unit,
+        val readingOverlays: () -> Unit = {},
+        val agentNotes: () -> Unit = {},
         val userHighlights: () -> Unit,
         val linksInFile: () -> Unit,
         val print: () -> Unit,
@@ -255,6 +257,18 @@ class ConfigurableActionResolver(
                 R.drawable.ic_agent_edits,
                 visible = fileAvailable,
                 run = handlers.agentEdits,
+            )
+            ConfigurableAction.READING_OVERLAYS -> ConfiguredAction(
+                R.string.reading_overlays_title,
+                R.drawable.ic_reading_overlay,
+                visible = fileAvailable,
+                run = handlers.readingOverlays,
+            )
+            ConfigurableAction.AGENT_NOTES -> ConfiguredAction(
+                R.string.agent_notes,
+                R.drawable.ic_agent_note_outline,
+                visible = fileAvailable,
+                run = handlers.agentNotes,
             )
             ConfigurableAction.USER_HIGHLIGHTS -> ConfiguredAction(
                 R.string.user_highlights_title,

@@ -3,20 +3,37 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
+    android:background="@drawable/agent_note_row_background"
+    android:foreground="?attr/selectableItemBackground"
     android:gravity="center_vertical"
     android:minHeight="72dp"
     android:orientation="horizontal"
     android:paddingHorizontal="16dp"
     android:paddingVertical="8dp">
 
-    <ImageView
-        android:id="@+id/agentNoteThumbnail"
+    <FrameLayout
         android:layout_width="56dp"
-        android:layout_height="56dp"
-        android:background="#FFE6E6E6"
-        android:importantForAccessibility="no"
-        android:scaleType="centerCrop" />
+        android:layout_height="56dp">
+
+        <ImageView
+            android:id="@+id/agentNoteThumbnail"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#FFE6E6E6"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+
+        <!-- The note is picked (selection mode): with the row's tint. -->
+        <ImageView
+            android:id="@+id/agentNoteSelectedCheck"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_gravity="top|start"
+            android:layout_margin="2dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_home_selection_check"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <LinearLayout
         android:layout_width="0dp"

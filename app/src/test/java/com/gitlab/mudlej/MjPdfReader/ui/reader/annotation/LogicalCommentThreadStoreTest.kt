@@ -246,6 +246,36 @@ class LogicalCommentThreadStoreTest {
         assertEquals("removed", opened.threads[opened.selectedThreadIndex].root.id)
     }
 
+    /** The comment sheet names the other person of a shared Project by their username (project-links.md §15.4). */
+    @Test fun sharedCopiesShowTheirUsernameAndEditsKeepTheServersField() {
+        val activeHash = "a".repeat(64)
+        val shared = """"shared_author": {"username": "alex"},"""
+        val root = logicalComment("root", contents = "Their comment", locations = listOf(exactLocation("paper.pdf", activeHash, 2)))
+            .let { it.copy(payloadJson = payload("root", "Their comment", extra = shared).toString()) }
+        val ownReply = logicalComment("own-reply", rootId = "root", parentId = "root", contents = "My reply")
+        val theirReply = logicalComment("their-reply", rootId = "root", parentId = "root", contents = "Their reply")
+            .let { it.copy(payloadJson = payload("their-reply", "Their reply", "root", "root", extra = shared).toString()) }
+        val thread = requireNotNull(logicalCommentSheetSnapshot(listOf(root, ownReply, theirReply), "root", "paper.pdf", activeHash))
+            .threads.single()
+        val ownAuthor = payload("own-reply", "My reply").get("author").asString
+        assertEquals("alex", thread.root.author)
+        assertEquals(mapOf("own-reply" to ownAuthor, "their-reply" to "alex"), thread.replies.associate { it.id to it.author })
+
+        // Editing and deleting write the record back with the field exactly as stored.
+        val edited = requireNotNull(com.gitlab.mudlej.MjPdfReader.data.annotation.logicalCommentMutationPayload(
+            thread.root.payload, "root", deleted = false, contents = "Edited", needsAction = false))
+        assertEquals("""{"username":"alex"}""", edited.get("shared_author").toString())
+        assertEquals(ownAuthor, edited.get("author").asString)
+        val deleted = requireNotNull(com.gitlab.mudlej.MjPdfReader.data.annotation.logicalCommentMutationPayload(
+            thread.root.payload, "root", deleted = true))
+        assertEquals("""{"username":"alex"}""", deleted.get("shared_author").toString())
+
+        // A reply written here is one's own: it does not take the root's shared_author.
+        val reply = requireNotNull(logicalCommentReplyPayload(thread.root.payload, "new-reply", "Thanks", "Me", "2026-11-27T12:00:00Z"))
+        assertFalse(reply.has("shared_author"))
+        assertEquals("Me", reply.get("author").asString)
+    }
+
     private fun logicalComment(
         id: String,
         rootId: String = id,

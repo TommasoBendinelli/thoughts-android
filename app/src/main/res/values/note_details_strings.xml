@@ -37,4 +37,12 @@
     <string name="todo_calendar_more">%1$d more…</string>
     <string name="todo_calendar_untitled">(No title)</string>
     <string name="todo_calendar_open_failed">No calendar app found</string>
+    <string name="todo_calendar_hide">Hide today\'s events</string>
+    <string name="todo_calendar_show">Show today\'s events</string>
+    <string name="todo_calendar_collapsed">Today</string>
+    <string name="todo_calendar_collapsed_none">Today · no events</string>
+    <plurals name="todo_calendar_collapsed_count">
+        <item quantity="one">Today · %d event</item>
+        <item quantity="other">Today · %d events</item>
+    </plurals>
 </resources>

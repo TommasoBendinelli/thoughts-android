@@ -177,6 +177,62 @@ class ReviewCardKindsStoreTest {
         assertEquals(ReviewKindSource.CARD, read.reviewKindSource)
     }
 
+    /**
+     * Add review card's "Project card" box: it starts as the document's Projects give new cards, and
+     * a card saved with the box changed gets a kind event, as Make project card / Make knowledge card
+     * write it; a card saved with the box as it started keeps following its Projects.
+     */
+    @Test fun aNewCardsProjectCardBoxStartsAsItsProjectsAndIsRecordedOnlyWhenChanged() {
+        val html = JsonParser.parseString("""{"created_in":"html","html_edition_sha256":"${"e".repeat(64)}",
+            "text_quote":{"exact":"the passage"}}""").asJsonObject
+        val projects = projectProject()
+        val fixture = fixture(projects)
+        fun make(stem: String, documentId: String) = fixture.store().createHtmlCard(stem, "a".repeat(64), "Which passage?", html,
+            "the passage", createdAt = now, documentId = documentId).getOrThrow().id
+        fun kindEvents() = fixture.events.walkTopDown().filter { it.isFile && it.extension == "json" }
+            .map(::read).filter { it["queue_action"]?.asString == ReviewKinds.SET_REVIEW_KIND }.toList()
+        val other = "${"c".repeat(8)}-0000-4000-8000-00000000000c"
+        // Held by a project Project by its document or its file; elsewhere, or in a knowledge Project, knowledge.
+        assertEquals(ReviewKinds.PROJECT, fixture.store().newCardKind("paper", DOCUMENT))
+        assertEquals(ReviewKinds.PROJECT, fixture.store().newCardKind("paper", other))
+        assertEquals(ReviewKinds.KNOWLEDGE, fixture.store().newCardKind("other", other))
+        assertEquals(ReviewKinds.KNOWLEDGE, fixture.store().newCardKind("notes", "${"d".repeat(8)}-0000-4000-8000-00000000000d"))
+        assertEquals(ReviewKinds.KNOWLEDGE, fixture(null).store().newCardKind("paper", DOCUMENT))
+
+        // Left ticked in a project Project: nothing recorded, the card follows its Project.
+        val kept = make("paper", DOCUMENT)
+        assertNull(fixture.store().recordNewCardKind(kept, projectCard = true, followedKind = ReviewKinds.PROJECT, now).getOrThrow())
+        assertEquals(emptyList<JsonObject>(), kindEvents())
+        fixture.store().card(kept)!!.let {
+            assertTrue(it.isProjectCard)
+            assertEquals(ReviewKindSource.PROJECT, it.reviewKindSource)
+        }
+        // Unticked there: a knowledge card by its own choice.
+        val unticked = make("paper", DOCUMENT)
+        val event = fixture.store().recordNewCardKind(unticked, projectCard = false, followedKind = ReviewKinds.PROJECT, now).getOrThrow()!!
+        assertEquals(ReviewKinds.KNOWLEDGE, read(fixture.eventFile(event))["review_kind"].asString)
+        assertEquals(unticked, kindEvents().single()["card_id"].asString)
+        fixture.store().card(unticked)!!.let {
+            assertFalse(it.isProjectCard)
+            assertEquals(ReviewKindSource.CARD, it.reviewKindSource)
+        }
+        // Ticked on a document no project Project holds: a project card by its own choice.
+        val ticked = make("notes", "${"d".repeat(8)}-0000-4000-8000-00000000000d")
+        fixture.store().recordNewCardKind(ticked, projectCard = true, followedKind = ReviewKinds.KNOWLEDGE, now).getOrThrow()!!
+        fixture.store().card(ticked)!!.let {
+            assertTrue(it.isProjectCard)
+            assertEquals(ReviewKindSource.CARD, it.reviewKindSource)
+        }
+        // The first card still follows its Project when the Project turns knowledge; the chosen ones keep their kind.
+        projects[0].asJsonObject.addProperty("review_kind", "knowledge")
+        assertFalse(fixture.store().card(kept)!!.isProjectCard)
+        assertFalse(fixture.store().card(unticked)!!.isProjectCard)
+        assertTrue(fixture.store().card(ticked)!!.isProjectCard)
+        // A box never offered (its kind not worked out) records nothing.
+        assertNull(fixture.store().recordNewCardKind(make("paper", DOCUMENT), projectCard = true, followedKind = null, now).getOrThrow())
+        assertEquals(2, kindEvents().size)
+    }
+
     @Test fun retiringAProjectsProjectCardsRetiresEachActiveOneAtOneTime() {
         val fixture = fixture(projectProject())
         val first = fixture.addCard("paper", documentId = DOCUMENT)

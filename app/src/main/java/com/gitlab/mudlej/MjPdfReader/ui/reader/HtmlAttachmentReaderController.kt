@@ -25,8 +25,16 @@ import com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentCards
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentFile
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlEditionStore
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlReaderModel
+import com.gitlab.mudlej.MjPdfReader.data.html.LivePageCaptures
+import com.gitlab.mudlej.MjPdfReader.data.html.LivePageFeedbackAction
+import com.gitlab.mudlej.MjPdfReader.data.html.LivePageFeedbackRequest
+import com.gitlab.mudlej.MjPdfReader.data.html.LivePageFeedbackTarget
+import com.gitlab.mudlej.MjPdfReader.data.html.LivePageSelection
+import com.gitlab.mudlej.MjPdfReader.data.html.LivePageStub
 import com.gitlab.mudlej.MjPdfReader.data.html.attachmentCardSupport
 import com.gitlab.mudlej.MjPdfReader.data.html.setAttachmentCardSupport
+import com.gitlab.mudlej.MjPdfReader.data.html.feedbackPictureSupport
+import com.gitlab.mudlej.MjPdfReader.data.html.setFeedbackPictureSupport
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewCard
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewStore
 import com.gitlab.mudlej.MjPdfReader.data.source.OfflineSourceBundleStore
@@ -35,6 +43,9 @@ import com.gitlab.mudlej.MjPdfReader.databinding.ActivityMainBinding
 import com.gitlab.mudlej.MjPdfReader.ui.html.HtmlAttachmentActivity
 import com.gitlab.mudlej.MjPdfReader.ui.html.HtmlAttachmentView
 import com.gitlab.mudlej.MjPdfReader.ui.html.HtmlEditionView
+import com.gitlab.mudlej.MjPdfReader.ui.html.LivePageActivity
+import com.gitlab.mudlej.MjPdfReader.ui.html.LivePageFeedbackActivity
+import com.gitlab.mudlej.MjPdfReader.ui.html.addSelectionAction
 import com.gitlab.mudlej.MjPdfReader.ui.review.ReviewCardDetailsActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
@@ -53,7 +64,10 @@ import kotlinx.coroutines.withContext
  * (the old behaviour) and Close; Back closes it too.
  *
  * - The document shown is the **owner**: a selection becomes a card of that document
- *   (`created_in: "html_attachment"`, New review card, only when the server takes them).
+ *   (`created_in: "html_attachment"`, New review card, only when the server takes them), or text
+ *   feedback of it (Like, Dislike, Question…, Comment…: document-feedback.md §8, view
+ *   `html_attachment`, saved by [LivePageFeedbackActivity] as on a live page, with a picture of what
+ *   the page showed when the server takes pictures), as on the Mac.
  * - Existing cards of the page are highlighted by their text quotes.
  * - Reviews: [ReviewSessionController] presents an attachment card through [reviewPresenter]: the
  *   page of the card opens, its stored `location.hash` is restored, the answer is masked once the
@@ -99,6 +113,24 @@ internal class HtmlAttachmentReaderController(
         OfflineSourceBundleStore(activity.applicationContext).htmlAttachmentFile(path, pdf, fallback)
     }
 
+    /** Opens a live page's address (tests replace it), with [liveFeedback] for its text feedback. */
+    internal var openLive: (LivePageStub, String) -> Unit = { stub, path ->
+        val feedback = liveFeedback?.takeIf { it.path == path }
+        // The page is copied for a record only when the server takes pictures (unknown: it is copied, Thoughts decides).
+        val noPictures = feedback != null && runCatching { HtmlEditionStore.default(activity).feedbackPictureSupport() == false }.getOrDefault(false)
+        runCatching { activity.startActivity(LivePageActivity.intent(activity, stub, path, feedback, noPictures)) }
+            .onFailure { Log.w(TAG, "live page not opened: ${it.message}") }
+    }
+
+    /**
+     * The live page being opened and the document whose PDF linked it: the feedback made on it
+     * belongs to that document (html-live-pages.md §2.1); null when it has none (a project reading).
+     */
+    private var liveFeedback: LivePageFeedbackTarget? = null
+
+    /** Whether the reader's review session is showing a card (tests replace it). */
+    internal var reviewSessionActive: () -> Boolean = { activity.reviewSessionActive }
+
     /** Whether the server takes cards made in attachments (`html_attachment_cards_v1`), as last seen. */
     internal var cardsSupported: () -> Boolean = { HtmlEditionStore.default(activity).attachmentCardSupport() }
 
@@ -110,7 +142,11 @@ internal class HtmlAttachmentReaderController(
     internal val webView: HtmlAttachmentView? get() = view
     internal val isReady: Boolean get() = ready
     internal val lastPlacement: HtmlReaderModel.Placement get() = placement
-    /** Tests: whether the card under review was found in the page (null while settling). */
+    /** Tests: the bar's close button. */
+    internal val closeView: View? get() = closeButton
+    /** Tests: the page and its bar over the reader, when built. */
+    internal val pageContainer: View? get() = container
+    /** Tests: the card under review was found in the page (null while settling). */
     internal val reviewFound: Boolean? get() = review?.found
 
     /** The document shown as the owner of cards made in its attachments; null in a project reading. */
@@ -123,18 +159,22 @@ internal class HtmlAttachmentReaderController(
 
     // ---- Opening and closing ------------------------------------------------------------------
 
-    /** A `thoughts-html:` link of the document shown: opens [path] in the reader. */
+    /**
+     * A `thoughts-html:` link of the document shown: opens [path] in the reader, or, when the page
+     * is a live page's stub (protocol/html-live-pages.md), its address in [LivePageActivity]
+     * (no cards there: they need an embedded page; text feedback, §2.1, belongs to this document).
+     */
     fun openLink(path: String) {
         val owner = currentOwner()
         val pdf = owner?.pdfFilename ?: document().name.takeIf { it.endsWith(".pdf", true) }
-        open(path, owner, pdf, fallbackSha256 = null) { message ->
+        open(path, owner, pdf, fallbackSha256 = null, live = true) { message ->
             AppSnackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
         }
         refreshSupport()
     }
 
     private fun open(requested: String, owner: HtmlAttachmentCards.Owner?, pdfFilename: String?, fallbackSha256: String?,
-                     then: (() -> Unit)? = null, failed: (String) -> Unit) {
+                     then: (() -> Unit)? = null, live: Boolean = false, failed: (String) -> Unit) {
         // A link or card from before this phone moved its connected folders names the old folder.
         val path = com.gitlab.mudlej.MjPdfReader.data.source.SourceFolderNames.followLocal(requested)
         openJob?.cancel()
@@ -142,6 +182,13 @@ internal class HtmlAttachmentReaderController(
             val file = withContext(Dispatchers.IO) { runCatching { resolver(path, pdfFilename, fallbackSha256) }.getOrNull() }
             if (file == null) {
                 failed(activity.getString(R.string.html_attachment_not_downloaded))
+                return@launch
+            }
+            // A review shows the page sealed even when it is live now: its card needs the embedded text.
+            val stub = if (!live) null else withContext(Dispatchers.IO) { runCatching { LivePageStub.read(file.file) }.getOrNull() }
+            if (stub != null) {
+                liveFeedback = LivePageFeedbackTarget.of(file.path, file.sha256, owner)
+                openLive(stub, file.path)
                 return@launch
             }
             show(Shown(file, owner))
@@ -171,9 +218,19 @@ internal class HtmlAttachmentReaderController(
 
     /** Close (bar button, Back): the reader shows its document again. */
     fun close() {
-        if (!isActive || review != null) return
-        hide()
+        if (closeDecision() == PageClose.CLOSE) hide()
     }
+
+    /**
+     * What closing the page does now: nothing is shown or opening, a review presents its card in
+     * it (the review's own controls move on), or it closes. A review left over from a session that
+     * ended never keeps the page: the tab cannot be stuck on it.
+     */
+    private fun closeDecision(): PageClose = attachmentPageClose(
+        pageShownOrOpening = isActive || openJob?.isActive == true,
+        reviewPresenting = review != null,
+        reviewSessionActive = reviewSessionActive(),
+    )
 
     private fun hide() {
         closeButton?.visibility = View.VISIBLE
@@ -190,14 +247,24 @@ internal class HtmlAttachmentReaderController(
 
     /** Back: closes the page, except during its review (the review's own controls move on). */
     fun handleBack(): Boolean {
-        if (!isActive) return false
-        if (review != null) return false
-        close()
-        return true
+        if (closeDecision() != PageClose.CLOSE) return false
+        val shownBefore = isActive
+        hide()
+        return shownBefore
     }
 
     fun onDocumentReset() {
-        if (review == null) hide()
+        if (closeDecision() != PageClose.KEEP_FOR_REVIEW) hide()
+    }
+
+    /**
+     * A document was opened in this tab (from the Library, a link, a card or search; the tab is
+     * reused for its document): the tab shows the document, so a page shown over it, or still
+     * opening, closes. Nothing reopens a page: an embedded or live page opens only from a link the
+     * person follows ([openLink]). Only a review presenting an attachment card keeps its page.
+     */
+    fun onDocumentOpened() {
+        if (closeDecision() == PageClose.CLOSE) hide()
     }
 
     fun openInBrowser() {
@@ -268,12 +335,18 @@ internal class HtmlAttachmentReaderController(
         if (ready) action() else whenReady += action
     }
 
-    /** Asks the server in the background whether it takes attachment cards (for the next selection). */
+    /**
+     * Asks the server in the background whether it takes attachment cards (for the next selection),
+     * and pictures on feedback (a live page's feedback carries a picture of the page only then).
+     */
     private fun refreshSupport() {
         activity.lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
                 val remote = FedoraRepository(activity.applicationContext).htmlEditionRemote() ?: return@runCatching
-                HtmlEditionStore.default(activity).setAttachmentCardSupport(HtmlAttachmentCards.CAPABILITY in remote.capabilities())
+                val capabilities = remote.capabilities()
+                HtmlEditionStore.default(activity).setAttachmentCardSupport(HtmlAttachmentCards.CAPABILITY in capabilities)
+                HtmlEditionStore.default(activity).setFeedbackPictureSupport(
+                    com.gitlab.mudlej.MjPdfReader.data.review.DocumentFeedback.PICTURES_CAPABILITY in capabilities)
             }.onFailure { Log.i(TAG, "capabilities not refreshed: ${it.message}") }
         }
     }
@@ -535,11 +608,27 @@ internal class HtmlAttachmentReaderController(
     /** Whether New review card is offered: an owner document, a server that takes them, no review. */
     fun canMakeCards(): Boolean = review == null && shown?.owner?.valid == true && cardsSupported()
 
+    /** The page shown and the document its text feedback belongs to; null when it has none. */
+    private fun feedbackTarget(): LivePageFeedbackTarget? =
+        shown?.let { LivePageFeedbackTarget.of(it.attachment.path, it.attachment.sha256, it.owner) }?.takeIf { it.valid }
+
+    /** Whether Like, Dislike, Question… and Comment… are offered: the page belongs to a document, no review shows. */
+    fun canGiveFeedback(): Boolean = review == null && feedbackTarget() != null
+
     private val selectionMenu = object : HtmlEditionView.SelectionMenu {
         override fun populate(menu: Menu) {
-            menu.add(0, ITEM_COPY, 0, R.string.copy).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            // The PDF's selection row: the feedback icons and Copy, New review card under More.
+            var order = 0
+            if (canGiveFeedback()) {
+                menu.addSelectionAction(activity, ITEM_FEEDBACK, order++, R.string.review_feedback_title, R.drawable.ic_feedback_thumbs,
+                    ownColours = true)
+                menu.addSelectionAction(activity, ITEM_QUESTION, order++, R.string.review_feedback_question, R.drawable.ic_feedback_question)
+                menu.addSelectionAction(activity, ITEM_COMMENT, order++, R.string.review_feedback_comment, R.drawable.ic_feedback_comment)
+            }
+            menu.addSelectionAction(activity, ITEM_COPY, order++, R.string.copy, R.drawable.ic_copy)
             if (canMakeCards()) {
-                menu.add(0, ITEM_CARD, 1, R.string.html_attachment_new_review_card).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                menu.addSelectionAction(activity, ITEM_CARD, order, R.string.html_attachment_new_review_card, R.drawable.ic_review_add,
+                    more = true)
             }
         }
 
@@ -547,9 +636,52 @@ internal class HtmlAttachmentReaderController(
             when (item.itemId) {
                 ITEM_COPY -> copySelection()
                 ITEM_CARD -> withSelection(::startCard)
+                ITEM_FEEDBACK -> giveFeedback(LivePageFeedbackAction.FEEDBACK)
+                ITEM_QUESTION -> giveFeedback(LivePageFeedbackAction.QUESTION)
+                ITEM_COMMENT -> giveFeedback(LivePageFeedbackAction.COMMENT)
                 else -> return false
             }
             return true
+        }
+    }
+
+    /**
+     * Like, Dislike, Question… or Comment… on the selection: the selection is read and, while it
+     * still shows, what the page shows is copied (when the server takes pictures); then Thoughts
+     * saves the record as for a live page ([LivePageFeedbackActivity]: Like and Dislike at once, the
+     * feedback editor for Question… and Comment…) and [MainActivity] says what was saved.
+     */
+    internal fun giveFeedback(action: LivePageFeedbackAction) {
+        val webView = view ?: return
+        val target = feedbackTarget() ?: return
+        webView.call("getSelection") { result ->
+            val selection = result.getOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.let(HtmlReaderModel.Selection::parse) ?: lastSelection
+            val marked = selection?.let(::feedbackSelection)
+            if (marked == null) {
+                webView.call("clearSelection")
+                AppSnackbar.make(binding.root, R.string.live_page_feedback_unreadable, Snackbar.LENGTH_LONG).show()
+                return@call
+            }
+            val noPictures = runCatching { HtmlEditionStore.default(activity).feedbackPictureSupport() == false }.getOrDefault(false)
+            val copyPage: ((android.graphics.Bitmap?) -> Unit) -> Unit = if (noPictures) { done -> done(null) } else webView::capture
+            copyPage { bitmap ->
+                webView.call("clearSelection")
+                activity.lifecycleScope.launch {
+                    val captureName = bitmap?.let {
+                        withContext(Dispatchers.IO) {
+                            runCatching { LivePageCaptures.write(activity.cacheDir, it) }
+                                .onFailure { error -> Log.w(TAG, "the picture of the page was not kept: ${error.message}") }
+                                .getOrNull().also { _ -> it.recycle() }
+                        }
+                    }
+                    val request = LivePageFeedbackRequest(action, target, marked.quote, captureName)
+                    runCatching { activity.launchPageFeedback(LivePageFeedbackActivity.intent(activity, request)) }.onFailure {
+                        Log.w(TAG, "feedback not handed to Thoughts: ${it.message}")
+                        captureName?.let { name -> LivePageCaptures.named(activity.cacheDir, name)?.delete() }
+                    }
+                }
+            }
         }
     }
 
@@ -598,9 +730,36 @@ internal class HtmlAttachmentReaderController(
         private const val TAG = "ThoughtsHtmlAttachment"
         private const val ITEM_COPY = 201
         private const val ITEM_CARD = 202
+        private const val ITEM_FEEDBACK = 203
+        private const val ITEM_QUESTION = 205
+        private const val ITEM_COMMENT = 206
         private const val RETRY_MS = 300L
         /** How long a page may take to render the answer before it counts as not found. */
         private const val NOT_FOUND_AFTER_MS = 3_600L
         private const val OLD_VIEWER_SETTLE_MS = 250L
     }
+}
+
+/** What closing an HTML attachment page over the reader does. */
+internal enum class PageClose { NOTHING, KEEP_FOR_REVIEW, CLOSE }
+
+/**
+ * Close, Back, a document opened in the tab, or reset: the page closes unless a review session that
+ * is still on presents its card in it; with nothing shown or opening there is nothing to do. A
+ * review left over from a session that ended closes too, so the tab is never stuck on the page.
+ */
+internal fun attachmentPageClose(pageShownOrOpening: Boolean, reviewPresenting: Boolean, reviewSessionActive: Boolean): PageClose = when {
+    reviewPresenting && reviewSessionActive -> PageClose.KEEP_FOR_REVIEW
+    pageShownOrOpening || reviewPresenting -> PageClose.CLOSE
+    else -> PageClose.NOTHING
+}
+
+/**
+ * The quote of text feedback on [selection] of an embedded page, as a live page's is recorded
+ * ([LivePageSelection.of]: whitespace collapsed, cut to the record's limits, the page's `location.hash`
+ * as its state); null without a quote.
+ */
+internal fun feedbackSelection(selection: HtmlReaderModel.Selection): LivePageSelection? {
+    val quote = selection.quote ?: return null
+    return LivePageSelection.of(quote.exact, quote.prefix, quote.suffix, selection.pageHash)
 }

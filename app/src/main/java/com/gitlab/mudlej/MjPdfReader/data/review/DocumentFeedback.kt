@@ -9,6 +9,7 @@ import com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback.Polarity
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback.Upload
 import com.gitlab.mudlej.MjPdfReader.data.sync.ThoughtsLocalStore
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.File
@@ -29,7 +30,13 @@ import java.util.UUID
  * [ReviewCardFeedback.Feedback] whose `cardId` is empty); only the rules that differ live here.
  *
  * A drawing (spec §10) and a text box (§11) are made on the Mac: this phone stores and shows them
- * and never writes one.
+ * and never writes one. A comment's pictures (§12) are added here as on the Mac, also to a text box.
+ *
+ * Feedback made in an HTML attachment page (§8, view `html_attachment`: on this phone from a live
+ * page, html-live-pages.md §2.1) is kept, listed and synced like any other, anchored by its quote,
+ * the page (`anchor.html_attachment`) and its `page_state`; it has no regions and is never drawn on
+ * the PDF. A drawing made in a page (§10.1) is not kept here. Feedback on a live page also carries
+ * the load it was given on (`anchor.live`): each load is a version of the page ([shownOnPage]).
  */
 object DocumentFeedback {
     const val ENTITY_TYPE = "document_feedback"
@@ -37,6 +44,16 @@ object DocumentFeedback {
     const val CAPABILITY = "document_feedback_v1"
     /** Records with a `kind` wait for it: an older server refuses the whole batch (spec §9). */
     const val KINDS_CAPABILITY = "document_feedback_kinds_v1"
+    /** Records with pictures wait for it: an older server refuses the whole batch (spec §12). */
+    const val PICTURES_CAPABILITY = "document_feedback_pictures_v1"
+    /** Records made in an HTML attachment page wait for it: an older server refuses the whole batch (spec §8). */
+    const val HTML_ATTACHMENT_CAPABILITY = "document_feedback_html_attachment_v1"
+    /** Pictures one comment can carry (spec §12). */
+    const val MAX_PICTURES = 8
+    const val MEDIA_PNG = "image/png"
+    const val MEDIA_JPEG = "image/jpeg"
+    /** A picture's width and height in pixels, as the server accepts them. */
+    private const val MAX_PICTURE_PIXELS = 20000
     /** Fixed by the first write (spec §3). */
     private val IMMUTABLE_FIELDS = listOf("anchor", "created_at", "created_origin_id", "view")
     private const val MAX_REGIONS = 200
@@ -45,13 +62,16 @@ object DocumentFeedback {
     /** A text box's font height, as a share of the page's height (spec §11). */
     private const val MIN_FONT_SIZE = 0.004
     private const val MAX_FONT_SIZE = 0.2
+    private val SHA256 = Regex("[0-9a-f]{64}")
 
     // ---- Pure rules -------------------------------------------------------------------------
 
     /**
      * Reads a record from the server or from storage; one that breaks the record rules is refused:
-     * a `card_id` (that is card feedback), no `anchor.pdf` or no region, a view other than PDF, a
-     * drawing without valid strokes, or a text box without a valid place, without text or resolved.
+     * a `card_id` (that is card feedback), no `anchor.pdf` or no region, a view other than PDF or an
+     * HTML attachment page (one in a page has its page and no region, and is no drawing or text box
+     * here), a drawing without valid strokes, a text box without a valid place, without text or
+     * resolved, or pictures that break the rules of spec §12 (and any picture on a drawing).
      */
     fun parse(payload: JsonObject): Feedback? = runCatching {
         require(!payload.has("card_id"))
@@ -63,13 +83,45 @@ object DocumentFeedback {
         // A text box has its place and its text, and only a text box has a place (spec §11).
         require(feedback.isTextBox == (payload.get("text_box")?.isJsonNull == false))
         require(!feedback.isTextBox || (feedback.textBox != null && feedback.comment.isNotBlank() && feedback.resolvedAt == null))
-        require(payload.get("view")?.let { it.isJsonPrimitive && it.asString == ReviewCardFeedback.VIEW_PDF } ?: true)
+        val view = payload.get("view")?.let { if (it.isJsonPrimitive && it.asJsonPrimitive.isString) it.asString else null }
+            ?: if (payload.has("view")) "" else ReviewCardFeedback.VIEW_PDF
+        require(view == ReviewCardFeedback.VIEW_PDF || view == ReviewCardFeedback.VIEW_HTML_ATTACHMENT)
+        val inPage = view == ReviewCardFeedback.VIEW_HTML_ATTACHMENT
+        // A drawing in a page is made on a snapshot of it (§10.1), a text box only on the PDF: not kept here.
+        require(!inPage || (!feedback.isPageMark && htmlAttachmentOf(payload) != null))
+        // A drawing is its strokes: pictures go with a comment (spec §12).
+        val pictures = requireNotNull(picturesOf(payload))
+        require(pictures.isEmpty() || !feedback.isDrawing)
         require(feedback.exact.isNotBlank())
         require(feedback.pdfDocumentId.isNotBlank() && feedback.pdfSha256.isNotBlank())
-        require(feedback.regions.isNotEmpty() && feedback.regions.size <= MAX_REGIONS)
+        if (inPage) require((rawRegions(payload)?.size() ?: 0) == 0)
+        else require(feedback.regions.isNotEmpty() && feedback.regions.size <= MAX_REGIONS)
         require(feedback.createdAt.isNotBlank() && feedback.updatedAt.isNotBlank())
         feedback
     }.getOrNull()
+
+    /** `anchor.html_attachment` of a record made in a page (§8): its path and SHA-256; null when it is not valid. */
+    private fun htmlAttachmentOf(payload: JsonObject): ReviewCardFeedback.HtmlAttachmentPlace? = runCatching {
+        val anchor = payload.getAsJsonObject("anchor")
+        val page = anchor.getAsJsonObject("html_attachment")
+        val path = page.get("path").asJsonPrimitive.also { require(it.isString) }.asString
+        val sha = page.get("sha256").asJsonPrimitive.also { require(it.isString) }.asString
+        require(path.isNotBlank() && path.length <= 1024 && sha.matches(SHA256))
+        val hash = anchor.get("page_state")?.takeIf { it.isJsonObject }?.asJsonObject?.get("hash")
+            ?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+        ReviewCardFeedback.HtmlAttachmentPlace(path, sha, hash)
+    }.getOrNull()
+
+    /** `anchor.pdf.regions` as sent (null when absent): a record made in a page has none. */
+    private fun rawRegions(payload: JsonObject): JsonArray? {
+        val regions = payload.getAsJsonObject("anchor").getAsJsonObject("pdf").get("regions") ?: return null
+        if (regions.isJsonNull) return null
+        return regions.asJsonArray
+    }
+
+    /** Whether a payload was made in an HTML attachment page: then it waits for [HTML_ATTACHMENT_CAPABILITY] (spec §8). */
+    fun isInHtmlAttachment(payload: JsonObject): Boolean =
+        payload.get("view")?.takeIf { it.isJsonPrimitive }?.asString == ReviewCardFeedback.VIEW_HTML_ATTACHMENT
 
     /** Whether [incoming] replaces [stored] on the server (card feedback's priority, spec §3). */
     fun wins(incoming: Feedback, stored: Feedback?): Boolean = ReviewCardFeedback.wins(incoming, stored)
@@ -130,11 +182,88 @@ object DocumentFeedback {
     }.getOrNull()
 
     /**
+     * A picture added to a comment (spec §12): an object uploaded to the server (`POST /v1/objects`)
+     * before the record that names it, PNG or JPEG, with its size in pixels.
+     */
+    data class Picture(val objectSha256: String, val mediaType: String, val width: Int, val height: Int) {
+        fun toJson(): JsonObject = JsonObject().apply {
+            addProperty("object_sha256", objectSha256)
+            addProperty("media_type", mediaType)
+            addProperty("width", width)
+            addProperty("height", height)
+        }
+    }
+
+    /**
+     * The pictures of a payload, oldest first; empty when it has none (no field, null or an empty
+     * list), null when they break the rules as the server would refuse them: more than
+     * [MAX_PICTURES], an object twice, or a picture without its object, a PNG or JPEG type and size.
+     */
+    internal fun picturesOf(payload: JsonObject): List<Picture>? = runCatching {
+        val field = payload.get("pictures")
+        if (field == null || field.isJsonNull) return@runCatching emptyList()
+        val pictures = field.asJsonArray.map { requireNotNull(pictureOf(it)) }
+        require(pictureProblem(pictures) == null)
+        pictures
+    }.getOrNull()
+
+    /** One entry of `pictures`; null when it breaks the rules. */
+    private fun pictureOf(element: JsonElement): Picture? = runCatching {
+        val picture = element.asJsonObject
+        fun text(name: String): String = picture.get(name).asJsonPrimitive.also { require(it.isString) }.asString
+        fun pixels(name: String): Int {
+            val value = picture.get(name).asJsonPrimitive
+            // Whole pixels only: the server takes no 1.5.
+            require(value.isNumber && value.asString.all(Char::isDigit))
+            return value.asString.toInt().also { require(it in 1..MAX_PICTURE_PIXELS) }
+        }
+        val sha = text("object_sha256")
+        val type = text("media_type")
+        require(sha.matches(SHA256) && (type == MEDIA_PNG || type == MEDIA_JPEG))
+        Picture(sha, type, pixels("width"), pixels("height"))
+    }.getOrNull()
+
+    /** Whether a payload names any picture: then it waits for [PICTURES_CAPABILITY] (spec §12). */
+    fun hasPictures(payload: JsonObject): Boolean =
+        payload.get("pictures")?.takeIf { it.isJsonArray }?.asJsonArray?.size()?.let { it > 0 } == true
+
+    /** Why [pictures] would be refused for one comment, or null when they can be saved. */
+    fun pictureProblem(pictures: List<Picture>): String? = when {
+        pictures.size > MAX_PICTURES -> "A comment has at most $MAX_PICTURES pictures."
+        pictures.map { it.objectSha256 }.toSet().size != pictures.size -> "This picture is already there."
+        pictures.any { !it.objectSha256.matches(SHA256) || it.mediaType !in setOf(MEDIA_PNG, MEDIA_JPEG) ||
+            it.width !in 1..MAX_PICTURE_PIXELS || it.height !in 1..MAX_PICTURE_PIXELS } -> "The picture is not usable."
+        else -> null
+    }
+
+    /**
+     * Writes [pictures] into [payload]: no field when there is none. A picture the payload already
+     * names keeps its entry as it was, with any field this phone does not know.
+     */
+    private fun putPictures(payload: JsonObject, pictures: List<Picture>) {
+        val kept = payload.get("pictures")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { element ->
+            element.takeIf { it.isJsonObject }?.asJsonObject?.let { entry ->
+                entry.get("object_sha256")?.takeIf { it.isJsonPrimitive }?.asString?.let { it to entry }
+            }
+        }?.toMap().orEmpty()
+        if (pictures.isEmpty()) {
+            payload.remove("pictures")
+            return
+        }
+        payload.add("pictures", JsonArray().apply {
+            pictures.forEach { picture ->
+                add(kept[picture.objectSha256]?.takeIf { pictureOf(it) == picture }?.deepCopy() ?: picture.toJson())
+            }
+        })
+    }
+
+    /**
      * Whether [record] shows on the PDF with SHA-256 [displayedSha256] (spec §9, §10, §11): a like, a
      * dislike, a question, a drawing or a text box on the version it was made on (a question only
      * until it is resolved); a comment (kind other) follows the text on every version until resolved.
+     * Feedback made in an HTML attachment page is never drawn on the PDF (spec §8).
      */
-    fun shownOn(record: Feedback, displayedSha256: String): Boolean = when (record.kind) {
+    fun shownOn(record: Feedback, displayedSha256: String): Boolean = if (record.isInHtmlAttachment) false else when (record.kind) {
         ReviewCardFeedback.Kind.OTHER -> record.resolvedAt == null
         ReviewCardFeedback.Kind.QUESTION -> record.resolvedAt == null && record.pdfSha256.equals(displayedSha256, ignoreCase = true)
         else -> record.pdfSha256.equals(displayedSha256, ignoreCase = true)
@@ -146,12 +275,74 @@ object DocumentFeedback {
      * (spec §10, §11), and this phone has no list to offer it in.
      */
     fun offeredAsEarlier(record: Feedback, displayedSha256: String): Boolean =
-        !record.isPageMark && !shownOn(record, displayedSha256)
+        !record.isPageMark && !record.isInHtmlAttachment && !shownOn(record, displayedSha256)
+
+    // ---- Versions of a page (html-live-pages.md §2.1) -------------------------------------------
+
+    /** What joins the SHA-256 of a live page's stub and its load in a [pageVersion]. */
+    const val LOAD_MARK = "#load="
+
+    /**
+     * The version of an HTML attachment page as shown (document-feedback.md §9 with
+     * html-live-pages.md §2.1): the SHA-256 of the page as stored ([sha256]; a live page's stub) and,
+     * while a live page is shown, [LOAD_MARK] and when the load shown finished ([loadedAt], as
+     * `anchor.live.loaded_at` has it). Each load of a live page (opening it, Reload, a navigation of
+     * the page) is a version of it, as a PDF build is of a document.
+     */
+    fun pageVersion(sha256: String, loadedAt: String?): String =
+        sha256.lowercase() + if (loadedAt.isNullOrEmpty()) "" else LOAD_MARK + loadedAt
+
+    /**
+     * The version of its page [record] was given on: [pageVersion] of `anchor.html_attachment.sha256`
+     * and, for feedback on a live page, of its load (`anchor.live.loaded_at`); null for feedback on
+     * the PDF.
+     */
+    fun pageVersion(record: Feedback): String? {
+        if (!record.isInHtmlAttachment) return null
+        return pageVersion(record.htmlAttachmentSha256 ?: return null, record.liveLoadedAt)
+    }
+
+    /**
+     * Whether [record], given in an HTML attachment page, shows on the version of the page shown,
+     * [shownVersion] (its [pageVersion]): the version rule of document-feedback.md §9 with a live
+     * page's loads as its versions (html-live-pages.md §2.1). A like, a dislike or a question shows
+     * only on the version it was given on (a question until it is resolved): after a Reload those of
+     * the earlier load are from earlier versions, and so is feedback without a load once a load is
+     * shown. A comment (kind other) follows its text on every version until it is resolved.
+     *
+     * [shownVersion] null: no live page is shown (the reader's History and Copy for agent), so the
+     * page counts as shown as it was stored, without a load. Feedback given on a load of a live page
+     * is then from an earlier version ([fromEarlierLoad]); feedback in an embedded page, and on a
+     * live page from before loads were recorded, is as its PDF version has it. False for feedback on
+     * the PDF.
+     */
+    fun shownOnPage(record: Feedback, shownVersion: String? = null): Boolean {
+        val given = pageVersion(record) ?: return false
+        val onVersion = given == (shownVersion ?: pageVersion(record.htmlAttachmentSha256.orEmpty(), null))
+        return when (record.kind) {
+            Kind.OTHER -> record.resolvedAt == null
+            Kind.QUESTION -> record.resolvedAt == null && onVersion
+            else -> onVersion
+        }
+    }
+
+    /**
+     * In the reader, where no live page is shown: whether [record] is from an earlier version of its
+     * page because it was given on a load of a live page and the version rule hides it there
+     * ([shownOnPage]): a like, a dislike, a question, or a comment once it is resolved; an open
+     * comment follows its text. History lists it under its load, and Copy for agent leaves it out of
+     * "this PDF version", as each does with feedback of another PDF version. False for feedback on
+     * the PDF, in an embedded page, or on a live page from before loads were recorded: their PDF
+     * version decides as before.
+     */
+    fun fromEarlierLoad(record: Feedback): Boolean =
+        record.isInHtmlAttachment && record.liveLoadedAt != null && !shownOnPage(record)
 
     /** Why [anchor] would be refused by the server, or null when it is valid. */
     fun anchorProblem(anchor: NewAnchor): String? = when {
         anchor.htmlEditionSha256 != null -> "Feedback on the HTML view is not supported."
-        anchor.regions.isEmpty() || anchor.regions.size > MAX_REGIONS -> "The selection has no usable area."
+        // In an HTML attachment page the quote and the page are the anchor (spec §8).
+        anchor.htmlAttachment == null && (anchor.regions.isEmpty() || anchor.regions.size > MAX_REGIONS) -> "The selection has no usable area."
         else -> ReviewCardFeedback.anchorProblem(anchor)
     }
 
@@ -193,20 +384,27 @@ object DocumentFeedback {
         version: ReviewVersionStamp? = null,
         /** A question or another comment: [polarity] is then neutral. */
         kind: Kind? = null,
+        /** Pictures added while writing it, already kept by [FeedbackPictures] (spec §12). */
+        pictures: List<Picture> = emptyList(),
     ): Feedback {
         anchorProblem(anchor)?.let { throw IllegalArgumentException(it) }
         require((polarity == Polarity.NEUTRAL) == (kind != null)) { "A kind goes with a neutral polarity." }
         require(kind != Kind.DRAWING && kind != Kind.TEXT) { "Drawings and text boxes are made on the Mac." }
+        pictureProblem(pictures)?.let { throw IllegalArgumentException(it) }
         val id = UUID.randomUUID().toString()
         val time = ReviewCardFeedback.timestamp(now.truncatedTo(ChronoUnit.MILLIS))
         val payload = ReviewCardFeedback.newPayload(id, null, polarity, ReviewCardFeedback.cleanComment(comment), anchor, time, originId)
         kind?.let { payload.addProperty("kind", it.wire) }
+        putPictures(payload, pictures)
         val feedback = Feedback(ReviewVersionStamp.put(payload, version))
         write(load() + (id to Entry(feedback, pending = true, serverKnown = false)))
         return feedback
     }
 
-    /** Saves a new polarity, kind and comment; null when nothing changed (no new revision is written). */
+    /**
+     * Saves a new polarity, kind, comment and pictures ([pictures] null keeps them); null when nothing
+     * changed (no new revision is written). The anchor stays as the first write made it (spec §3).
+     */
     @Synchronized
     fun edit(
         id: String,
@@ -216,6 +414,7 @@ object DocumentFeedback {
         now: Instant = Instant.now(),
         version: ReviewVersionStamp? = null,
         kind: Kind? = null,
+        pictures: List<Picture>? = null,
     ): Feedback? {
         require((polarity == Polarity.NEUTRAL) == (kind != null)) { "A kind goes with a neutral polarity." }
         val entry = requireNotNull(load()[id]) { "No such feedback" }
@@ -223,8 +422,10 @@ object DocumentFeedback {
         require(!entry.feedback.isPageMark && kind != Kind.DRAWING && kind != Kind.TEXT) {
             "Drawings and text boxes are changed on the Mac."
         }
+        pictures?.let { pictureProblem(it)?.let { problem -> throw IllegalArgumentException(problem) } }
         val text = ReviewCardFeedback.cleanComment(comment)
-        if (entry.feedback.polarity == polarity && entry.feedback.kind == kind && entry.feedback.comment == text) return null
+        val picturesChanged = pictures != null && pictures != entry.feedback.pictures
+        if (entry.feedback.polarity == polarity && entry.feedback.kind == kind && entry.feedback.comment == text && !picturesChanged) return null
         val next = ReviewCardFeedback.nextRevision(entry.feedback, now, originId) {
             addProperty("polarity", polarity.wire)
             addProperty("comment", text)
@@ -233,8 +434,25 @@ object DocumentFeedback {
                 remove("kind")
                 remove("resolved_at") // Only a question or another comment is resolved.
             }
+            if (picturesChanged) putPictures(this, pictures.orEmpty())
             ReviewVersionStamp.put(this, version)
         }
+        write(load() + (id to entry.copy(feedback = next, pending = true)))
+        return next
+    }
+
+    /**
+     * Saves the pictures of [id] and nothing else; null when they are the same. Also for a text box
+     * from the Mac, whose text and place stay as they are; never for a drawing (spec §12).
+     */
+    @Synchronized
+    fun editPictures(id: String, pictures: List<Picture>, originId: String, now: Instant = Instant.now()): Feedback? {
+        val entry = requireNotNull(load()[id]) { "No such feedback" }
+        require(!entry.feedback.deleted) { "This feedback was deleted." }
+        require(!entry.feedback.isDrawing) { "A drawing has no pictures." }
+        pictureProblem(pictures)?.let { throw IllegalArgumentException(it) }
+        if (entry.feedback.pictures == pictures) return null
+        val next = ReviewCardFeedback.nextRevision(entry.feedback, now, originId) { putPictures(this, pictures) }
         write(load() + (id to entry.copy(feedback = next, pending = true)))
         return next
     }
@@ -286,8 +504,9 @@ object DocumentFeedback {
 
     /**
      * Moves highlight [id] to another passage. The anchor is fixed by the first write (spec §3), so
-     * a new record takes [anchor] with [polarity], [kind] and [comment] (and the old one's resolved
-     * state), and the old one is deleted, in one write: both sync like any create and delete.
+     * a new record takes [anchor] with [polarity], [kind], [comment] and [pictures] (null: the old
+     * one's), and the old one's resolved state, and the old one is deleted, in one write: both sync
+     * like any create and delete.
      */
     @Synchronized
     fun replacePassage(
@@ -299,9 +518,11 @@ object DocumentFeedback {
         now: Instant = Instant.now(),
         version: ReviewVersionStamp? = null,
         kind: Kind? = null,
+        pictures: List<Picture>? = null,
     ): ReviewCardFeedback.Replacement {
         anchorProblem(anchor)?.let { throw IllegalArgumentException(it) }
         require((polarity == Polarity.NEUTRAL) == (kind != null)) { "A kind goes with a neutral polarity." }
+        pictures?.let { pictureProblem(it)?.let { problem -> throw IllegalArgumentException(problem) } }
         val entries = load()
         val entry = requireNotNull(entries[id]) { "No such feedback" }
         require(!entry.feedback.deleted) { "This feedback was deleted." }
@@ -311,6 +532,12 @@ object DocumentFeedback {
         val payload = ReviewCardFeedback.newPayload(newId, null, polarity, ReviewCardFeedback.cleanComment(comment), anchor, time, originId)
         kind?.let { payload.addProperty("kind", it.wire) }
         if (kind != null) entry.feedback.payload.get("resolved_at")?.let { payload.add("resolved_at", it.deepCopy()) }
+        // The old record's entries as they were, unknown fields included, unless the pictures changed.
+        entry.feedback.payload.get("pictures")?.takeIf { it.isJsonArray }?.let { payload.add("pictures", it.deepCopy()) }
+        putPictures(payload, pictures ?: entry.feedback.pictures)
+        // Who wrote it, when the other person of a shared Project did (server-set shared_author,
+        // project-links.md §15.5), goes with the comment as it was; the server decides what it keeps.
+        entry.feedback.payload.get("shared_author")?.let { payload.add("shared_author", it.deepCopy()) }
         val created = Feedback(ReviewVersionStamp.put(payload, version))
         val tombstone = ReviewCardFeedback.nextRevision(entry.feedback, now, originId) {
             addProperty("deleted", true)

@@ -470,6 +470,9 @@
             android:layout_height="match_parent" />
     </androidx.coordinatorlayout.widget.CoordinatorLayout>
 
+    <!-- The new card's editor: at the bottom, never taller than the room between the reader's bars
+         and the keyboard (constrained height; MainActivity adds the keyboard's inset when the window is
+         not resized for it). Its body scrolls and shrinks first, so the buttons stay whole. -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/manualReviewEditorCard"
         android:layout_width="0dp"
@@ -480,16 +483,37 @@
         app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
         app:cardCornerRadius="16dp"
         app:cardElevation="12dp"
+        app:layout_constrainedHeight="true"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/secondBarScrollView"
+        app:layout_constraintVertical_bias="1"
         tools:visibility="visible">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:paddingStart="14dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="10dp">
+
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/manualReviewEditorBody"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fadeScrollbars="false"
+                android:scrollbars="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
             <TextView
                 android:id="@+id/manualReviewInstructions"
@@ -586,12 +610,27 @@
                 android:text="@string/manual_review_choose_custom_due"
                 android:visibility="gone" />
 
+            <!-- The card's kind: ticked when the document's Projects give project cards; enabled once that is known. -->
+            <com.google.android.material.checkbox.MaterialCheckBox
+                android:id="@+id/manualReviewProjectCard"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:enabled="false"
+                android:text="@string/manual_review_project_card"
+                android:tooltipText="@string/manual_review_project_card_explanation" />
+            </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
+
             <!-- One row at the end while all three fit; on a narrow phone (or with large text) "Add another
-                 area" takes its own row and Cancel · Add stay together under it, so no label is squeezed. -->
+                 area" takes its own row and Cancel · Add stay together under it, so no label is squeezed.
+                 Outside the scrolling body and not clipped, so the buttons and their outlines stay whole. -->
             <androidx.constraintlayout.widget.ConstraintLayout
+                android:id="@+id/manualReviewEditorButtons"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp">
+                android:layout_marginTop="8dp"
+                android:clipChildren="false"
+                android:clipToPadding="false">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/manualReviewAnotherAreaButton"
@@ -724,13 +763,13 @@
             android:layout_height="wrap_content"
             android:padding="12dp">
 
-            <!-- Review card feedback on a revealed answer: Like, Dislike, Comment… (first in the row). -->
+            <!-- Feedback on a selection (first in the row): one button opens the editor, where Like or Dislike is chosen. -->
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/textSelectionFeedbackLikeButton"
+                android:id="@+id/textSelectionFeedbackButton"
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:backgroundTint="?attr/colorSurfaceContainerHigh"
-                android:contentDescription="@string/review_feedback_like"
+                android:contentDescription="@string/review_feedback_title"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
                 android:insetRight="0dp"
@@ -740,32 +779,11 @@
                 android:padding="8dp"
                 android:text=""
                 android:visibility="gone"
-                app:icon="@drawable/ic_feedback_like"
+                app:icon="@drawable/ic_feedback_thumbs"
                 app:iconGravity="textStart"
                 app:iconPadding="0dp"
                 app:iconSize="22dp"
-                app:iconTint="@color/review_feedback_positive" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/textSelectionFeedbackDislikeButton"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:backgroundTint="?attr/colorSurfaceContainerHigh"
-                android:contentDescription="@string/review_feedback_dislike"
-                android:insetLeft="0dp"
-                android:insetTop="0dp"
-                android:insetRight="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="40dp"
-                android:minHeight="40dp"
-                android:padding="8dp"
-                android:text=""
-                android:visibility="gone"
-                app:icon="@drawable/ic_feedback_dislike"
-                app:iconGravity="textStart"
-                app:iconPadding="0dp"
-                app:iconSize="22dp"
-                app:iconTint="@color/review_feedback_negative" />
+                app:iconTint="@null" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/textSelectionFeedbackQuestionButton"
@@ -1028,7 +1046,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                app:constraint_referenced_ids="textSelectionCancelPassageButton,textSelectionSavePassageButton,textSelectionFeedbackLikeButton,textSelectionFeedbackDislikeButton,textSelectionFeedbackQuestionButton,textSelectionFeedbackCommentButton,textSelectionCopyButton,textSelectionMoreButton,textSelectionStrikethroughButton,textSelectionShareButton,textSelectionAddReviewButton,textSelectionNoteButton,textSelectionTranslateButton,textSelectionReadAloudButton,textSelectionDeleteHighlightButton"
+                app:constraint_referenced_ids="textSelectionCancelPassageButton,textSelectionSavePassageButton,textSelectionFeedbackButton,textSelectionFeedbackQuestionButton,textSelectionFeedbackCommentButton,textSelectionCopyButton,textSelectionMoreButton,textSelectionStrikethroughButton,textSelectionShareButton,textSelectionAddReviewButton,textSelectionNoteButton,textSelectionTranslateButton,textSelectionReadAloudButton,textSelectionDeleteHighlightButton"
                 app:flow_horizontalAlign="center"
                 app:flow_horizontalGap="12dp"
                 app:flow_horizontalStyle="packed"

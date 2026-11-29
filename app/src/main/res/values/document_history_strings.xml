@@ -6,6 +6,8 @@
     <string name="document_history_current" translatable="false">Current version</string>
     <string name="document_history_earlier" translatable="false">Earlier version · %1$s</string>
     <string name="document_history_earlier_undated" translatable="false">Earlier version</string>
+    <!-- An earlier load of a live page (html-live-pages.md §2.1): the page's name and when it loaded. -->
+    <string name="document_history_earlier_load" translatable="false">Earlier load of %1$s · %2$s</string>
     <string name="document_history_open" translatable="false">tap to open</string>
     <string name="document_history_open_here" translatable="false"> · open here</string>
     <string name="document_history_card_feedback" translatable="false">Card answer feedback</string>

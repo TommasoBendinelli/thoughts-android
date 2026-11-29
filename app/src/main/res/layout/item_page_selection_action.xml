@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written for Thoughts. License is GPLv3. -->
+<!-- One action of PageSelectionBar: the PDF selection card's 40 dp icon button. -->
+<com.google.android.material.button.MaterialButton xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="40dp"
+    android:layout_height="40dp"
+    android:layout_marginHorizontal="2dp"
+    android:backgroundTint="?attr/colorSurfaceContainerHigh"
+    android:insetLeft="0dp"
+    android:insetTop="0dp"
+    android:insetRight="0dp"
+    android:insetBottom="0dp"
+    android:minWidth="40dp"
+    android:minHeight="40dp"
+    android:padding="8dp"
+    android:text=""
+    app:iconGravity="textStart"
+    app:iconPadding="0dp"
+    app:iconSize="22dp"
+    app:iconTint="?attr/colorOnSurface" />

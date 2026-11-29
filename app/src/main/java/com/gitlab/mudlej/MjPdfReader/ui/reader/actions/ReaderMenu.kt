@@ -50,15 +50,15 @@ internal fun readerMenuActionLayout(): ReaderMenuActionLayout {
             ConfigurableAction.PUT_IN_LIBRARY,
             ConfigurableAction.SWITCH_THEME,
             ConfigurableAction.SEARCH,
-            ConfigurableAction.BOOKMARK_PAGE,
+            // Bookmark Page stays in the toolbar and shortcut bar choices.
+            ConfigurableAction.AGENT_NOTES,
             ConfigurableAction.READING_DIRECTION,
             ConfigurableAction.FULLSCREEN,
             ConfigurableAction.SHARE,
             ConfigurableAction.ROTATE,
         ),
+        // Jump Back and Jump Forward are the arrows of the toolbar, which this menu opens from.
         navigation = listOf(
-            ConfigurableAction.NAV_BACK,
-            ConfigurableAction.NAV_FORWARD,
             ConfigurableAction.NAV_HISTORY,
         ),
         pages = listOf(
@@ -66,6 +66,7 @@ internal fun readerMenuActionLayout(): ReaderMenuActionLayout {
             ConfigurableAction.REVIEW_CARDS,
             ConfigurableAction.USER_NOTES,
             ConfigurableAction.AGENT_EDITS,
+            ConfigurableAction.READING_OVERLAYS,
         ),
     )
 }
@@ -214,6 +215,8 @@ class ReaderMenu(
             if (instant) R.drawable.ic_agent_note else R.drawable.ic_agent_note_outline,
         ) {
             activity.showStudyMode()
+        } + ReaderAction(R.string.report_problem, R.drawable.ic_report_problem) {
+            activity.showProblemReport()
         }
     }
 

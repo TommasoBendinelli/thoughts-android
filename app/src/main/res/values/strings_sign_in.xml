@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written for Thoughts. License is GPLv3. -->
+<!-- Signing in to a Thoughts server with a username and password, and the server's device list. -->
+<resources>
+    <string name="sign_in_title" translatable="false">Sign In</string>
+    <string name="sign_in_intro" translatable="false">Sign in with the username and password of your Thoughts server. This phone gets its own device token, kept encrypted on this phone.</string>
+    <string name="sign_in_intro_invite" translatable="false">Choose a password for your Thoughts server. You use it to sign in on other devices and in the browser too.</string>
+    <string name="sign_in_from_link" translatable="false">A link filled this in. Sign in only if you know this server:</string>
+    <string name="sign_in_link_not_valid" translatable="false">This link is not a Thoughts sign-in link.</string>
+    <string name="sign_in_server" translatable="false">Server</string>
+    <string name="sign_in_username" translatable="false">Username</string>
+    <string name="sign_in_password" translatable="false">Password</string>
+    <string name="sign_in_choose_password" translatable="false">Choose a password</string>
+    <string name="sign_in_password_again" translatable="false">Again</string>
+    <string name="sign_in_device_name" translatable="false">This phone’s name</string>
+    <string name="sign_in_device_name_help" translatable="false">Shown in the list of your devices.</string>
+    <string name="sign_in_button" translatable="false">Sign In</string>
+    <string name="sign_in_button_busy" translatable="false">Signing In…</string>
+    <string name="sign_in_use_token" translatable="false">Use a device token instead</string>
+    <string name="sign_in_access_request" translatable="false">No account? <u>Request access</u></string>
+    <string name="sign_in_access_request_description" translatable="false">No account? Request access: writes an email to %1$s asking for an invite</string>
+    <string name="sign_in_access_ask" translatable="false">No account? Ask the person who runs this server for an invite.</string>
+    <string name="sign_in_access_no_mail_app" translatable="false">No email app is set up. Write to %1$s for an invite.</string>
+
+    <string name="sign_in_server_checking" translatable="false">Checking…</string>
+    <string name="sign_in_server_found" translatable="false">Thoughts server found</string>
+    <string name="sign_in_server_not_found" translatable="false">No Thoughts server at this address</string>
+    <string name="sign_in_server_too_old" translatable="false">This server is too old for signing in; ask for a device token</string>
+    <string name="sign_in_server_not_ready" translatable="false">The Thoughts server is not ready yet; try again shortly</string>
+    <string name="sign_in_server_invalid" translatable="false">Enter the server’s https:// address</string>
+
+    <string name="sign_in_need_username" translatable="false">Enter your username</string>
+    <string name="sign_in_need_password" translatable="false">Enter your password</string>
+    <string name="sign_in_password_too_short" translatable="false">At least 10 characters</string>
+    <string name="sign_in_password_too_long" translatable="false">At most 256 characters</string>
+    <string name="sign_in_passwords_differ" translatable="false">The two passwords differ</string>
+    <string name="sign_in_need_device_name" translatable="false">Give this phone a name</string>
+    <string name="sign_in_unreachable" translatable="false">Could not reach the server: %1$s</string>
+    <string name="sign_in_done" translatable="false">Signed in as %1$s. Sync starts now.</string>
+
+    <string name="server_title" translatable="false">Thoughts server</string>
+    <string name="server_address_label" translatable="false">Server</string>
+    <string name="server_not_signed_in" translatable="false">Not signed in</string>
+    <string name="server_devices" translatable="false">Devices</string>
+    <string name="server_devices_loading" translatable="false">Loading the devices…</string>
+    <string name="server_devices_failed" translatable="false">Could not load the devices: %1$s</string>
+    <string name="server_devices_none" translatable="false">No devices signed in with a password yet.</string>
+    <string name="server_devices_retry" translatable="false">Try Again</string>
+    <string name="server_device_this_phone" translatable="false">This phone</string>
+    <string name="server_device_last_seen" translatable="false">Last seen %1$s</string>
+    <string name="server_device_signed_in" translatable="false">Signed in %1$s</string>
+    <string name="server_device_sign_out" translatable="false">Sign Out</string>
+    <string name="server_device_sign_out_title" translatable="false">Sign out %1$s?</string>
+    <string name="server_device_sign_out_message" translatable="false">It stops syncing with this server until it signs in again.</string>
+    <string name="server_device_sign_out_failed" translatable="false">Not signed out: %1$s</string>
+    <string name="server_sign_out_phone" translatable="false">Sign Out of This Phone</string>
+    <string name="server_sign_out_phone_title" translatable="false">Sign out of this phone?</string>
+    <string name="server_sign_out_phone_message" translatable="false">This phone stops syncing with %1$s until you sign in again. Your documents stay on this phone.</string>
+    <string name="server_sign_out_phone_offline_title" translatable="false">The server did not sign this phone out</string>
+    <string name="server_sign_out_phone_offline_message" translatable="false">%1$s\n\nRemove the sign-in from this phone anyway? The server still lists this phone until you sign it out from another device.</string>
+    <string name="server_sign_out_phone_remove" translatable="false">Remove</string>
+    <string name="server_signed_out" translatable="false">Signed out of this phone.</string>
+    <string name="server_platform_android" translatable="false">Android</string>
+    <string name="server_platform_ios" translatable="false">iOS</string>
+    <string name="server_platform_macos" translatable="false">macOS</string>
+    <string name="server_platform_windows" translatable="false">Windows</string>
+    <string name="server_platform_linux" translatable="false">Linux</string>
+    <string name="server_platform_web" translatable="false">Web browser</string>
+</resources>

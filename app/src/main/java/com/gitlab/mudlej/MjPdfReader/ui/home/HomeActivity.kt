@@ -119,8 +119,7 @@ import com.gitlab.mudlej.MjPdfReader.ui.review.ReviewQaExportRequest
 import com.gitlab.mudlej.MjPdfReader.ui.review.ReviewQaPdfExporter
 import com.gitlab.mudlej.MjPdfReader.ui.review.reviewQaExportFileName
 import com.gitlab.mudlej.MjPdfReader.ui.intro.MainIntroActivity
-import com.gitlab.mudlej.MjPdfReader.ui.settings.SettingsActivity
-import com.gitlab.mudlej.MjPdfReader.ui.settings.SettingsPage
+import com.gitlab.mudlej.MjPdfReader.ui.signin.SignInActivity
 import com.gitlab.mudlej.MjPdfReader.ui.source.SourceConflictListActivity
 import com.gitlab.mudlej.MjPdfReader.ui.source.SourceEditorActivity
 import com.gitlab.mudlej.MjPdfReader.ui.source.loadSourceFilesNeedingMerge
@@ -132,6 +131,7 @@ import com.gitlab.mudlej.MjPdfReader.ui.sync.LibrarySyncStatusPresentation
 import com.gitlab.mudlej.MjPdfReader.ui.sync.iconState
 import com.gitlab.mudlej.MjPdfReader.ui.sync.librarySyncStatusPresentation
 import com.gitlab.mudlej.MjPdfReader.ui.sync.localBuildLogRecordForStatus
+import com.gitlab.mudlej.MjPdfReader.ui.sync.askAgainForMobileData
 import com.gitlab.mudlej.MjPdfReader.ui.sync.showSyncTransferPrompt
 import com.gitlab.mudlej.MjPdfReader.ui.sync.loadSyncBuildDialogState
 import com.gitlab.mudlej.MjPdfReader.core.io.PersistedGrantKeeper
@@ -283,6 +283,8 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
     private val tabRenderTracker = HomeTabRenderTracker()
     private var commentIssuesPage: SwipeRefreshLayout? = null
     private var commentIssuesNeedRender = true
+    /** "“Course notes” is no longer shared", once per ended link, after a Sync and whenever Home shows. */
+    private val projectLinkNotices by lazy { ProjectLinkNotices(this) }
 
     private val syncFinishedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -294,6 +296,7 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
                     refresh()
                     scheduleRenderStatusRefresh()
                     refreshOpenSyncBuild()
+                    projectLinkNotices.check()
                 }
                 SyncOperationStore.ACTION_STATE_CHANGED -> {
                     applyCachedFedoraStatus(renderStatusSnapshot)
@@ -954,6 +957,7 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
         searchResultsAdapter.applyTitleStyle()
         if (::notesTab.isInitialized) notesTab.refreshCalendar()
         refresh()
+        projectLinkNotices.check()
     }
 
     private fun setupSearch() {
@@ -1831,6 +1835,7 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
                 SyncCommandCoordinator(applicationContext).start(target = null, forceRebuild = forceRebuild)
             }
             when {
+                askAgainForMobileData(this@HomeActivity, result) -> Unit
                 result.reused || result.errorCode == "busy" -> AppSnackbar.make(
                     binding.root,
                     R.string.home_sync_already_queued,
@@ -1883,6 +1888,7 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
                 SyncCommandCoordinator(applicationContext).start(targetPdfFilename)
             }
             when {
+                askAgainForMobileData(this@HomeActivity, result) -> onQueued(false)
                 result.reused || result.errorCode == "busy" -> {
                     AppSnackbar.make(
                         binding.root,
@@ -2113,12 +2119,8 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
 
     private fun showServerConfigurationRequired(messageRes: Int) {
         AppSnackbar.make(binding.root, messageRes, Snackbar.LENGTH_INDEFINITE)
-            .setAction(R.string.home_configure_server) {
-                startActivity(
-                    Intent(this, SettingsActivity::class.java)
-                        .putExtra(SettingsActivity.EXTRA_PAGE, SettingsPage.SYNCHRONIZATION.name)
-                )
-            }
+            // Shown when no device token is kept: sign in.
+            .setAction(R.string.home_configure_server) { startActivity(SignInActivity.intent(this)) }
             .show()
     }
 

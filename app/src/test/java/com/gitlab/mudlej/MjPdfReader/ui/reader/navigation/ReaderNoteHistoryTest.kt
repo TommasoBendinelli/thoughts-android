@@ -72,6 +72,17 @@ class ReaderNoteHistoryTest {
         assertNull(ReaderNoteHistory.returned(READER))
     }
 
+    @Test
+    fun backOnANoteNoArrowShowedLeadsToTheTabReadLast() {
+        ReaderNoteHistory.readerShown(READER)
+        ReaderNoteHistory.readerShown(OTHER_READER)
+        assertEquals("the tab shown last", OTHER_READER, ReaderNoteHistory.lastReaderTaskId)
+        ReaderNoteHistory.readerClosed(READER)
+        assertEquals("closing another tab keeps it", OTHER_READER, ReaderNoteHistory.lastReaderTaskId)
+        ReaderNoteHistory.readerClosed(OTHER_READER)
+        assertNull("a closed tab is no way back", ReaderNoteHistory.lastReaderTaskId)
+    }
+
     private companion object {
         const val READER = 75
         const val OTHER_READER = 76

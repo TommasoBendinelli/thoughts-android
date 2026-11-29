@@ -78,6 +78,18 @@ class ReviewBeforeDraftsTest {
         assertNull(drafts.get("new", answeredAt))
     }
 
+    @Test fun aStepOfALaterAnswerSharedByAnotherDeviceIsKept() {
+        val drafts = ReviewBeforeDrafts(MemoryPreferences())
+        // The Mac recorded an answer this phone has not synced yet, then began the next before step.
+        val macAnswer = Instant.parse("2026-11-22T19:00:00Z")
+        drafts.put("card", ReviewBeforeDrafts.Draft(listOf("Unsure", "OK", "Glasses"), note, null, false, macAnswer))
+        assertEquals(listOf("Unsure", "OK", "Glasses"), drafts.get("card", answeredAt)?.tags)
+        // The same answer written to the second only is the same answer.
+        drafts.put("same", ReviewBeforeDrafts.Draft(listOf("Sure"), "", null, false, Instant.parse("2026-11-09T08:15:02Z")))
+        assertEquals(listOf("Sure"), drafts.get("same", answeredAt)?.tags)
+        assertEquals(listOf("Sure"), drafts.peek("same")?.tags)
+    }
+
     @Test fun clearingThePicksAndTheNoteClearsTheDraft() {
         val preferences = MemoryPreferences()
         val drafts = ReviewBeforeDrafts(preferences)

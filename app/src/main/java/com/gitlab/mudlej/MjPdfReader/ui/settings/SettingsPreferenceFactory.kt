@@ -23,6 +23,7 @@ import androidx.preference.PreferenceViewHolder
 import androidx.preference.SwitchPreferenceCompat
 import com.gitlab.mudlej.MjPdfReader.R
 import com.gitlab.mudlej.MjPdfReader.data.Preferences
+import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteServerCapabilities
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotes
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotesHttpException
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotesPush
@@ -30,6 +31,7 @@ import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotesReceiving
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.PushStatus
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.PushTestResult
 import com.gitlab.mudlej.MjPdfReader.data.glasses.GlassesCamera
+import com.gitlab.mudlej.MjPdfReader.data.serveragent.ServerAgent
 import com.gitlab.mudlej.MjPdfReader.data.speech.OpenRouterKeyStore
 import com.gitlab.mudlej.MjPdfReader.data.speech.ReadAloudMessages
 import com.gitlab.mudlej.MjPdfReader.data.speech.ReadAloudSession
@@ -42,10 +44,11 @@ import com.gitlab.mudlej.MjPdfReader.core.PermissionManager
 import com.gitlab.mudlej.MjPdfReader.data.source.SourceWorkingLocation
 import com.gitlab.mudlej.MjPdfReader.data.source.SourceWorkingMode
 import com.gitlab.mudlej.MjPdfReader.data.sync.SyncOperationStore
-import com.gitlab.mudlej.MjPdfReader.data.sync.ThoughtsServerAddress
 import com.gitlab.mudlej.MjPdfReader.data.sync.ThoughtsServerSecretStore
-import com.gitlab.mudlej.MjPdfReader.data.sync.ThoughtsSyncScheduler
 import com.gitlab.mudlej.MjPdfReader.ui.reader.AgentPromptTemplates
+import com.gitlab.mudlej.MjPdfReader.ui.serveragent.ServerAgentActivity
+import com.gitlab.mudlej.MjPdfReader.ui.serveragent.ServerAgentRequests
+import com.gitlab.mudlej.MjPdfReader.ui.signin.ServerActivity
 import com.gitlab.mudlej.MjPdfReader.ui.home.HomeProgressStyle
 import com.gitlab.mudlej.MjPdfReader.ui.home.HomeTitleEllipsize
 import com.gitlab.mudlej.MjPdfReader.ui.reader.actions.ConfigurableAction
@@ -58,7 +61,6 @@ import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.tbend.thoughts.sdk.SyncClient
 import kotlin.math.roundToInt
 
 internal class SettingsPreferenceFactory(
@@ -99,9 +101,10 @@ internal class SettingsPreferenceFactory(
     }
 
     fun thoughtsServerPreference(breadcrumb: String?): Preference {
-        val secretStore = ThoughtsServerSecretStore(context)
-        val configured = secretStore.config()
+        val configured = runCatching { ThoughtsServerSecretStore(context).config() }.getOrNull()
         return Preference(context).apply {
+            key = THOUGHTS_SERVER_KEY
+            isPersistent = false
             title = getString(R.string.thoughts_server_title)
             summary = formatSummary(
                 breadcrumb,
@@ -109,7 +112,8 @@ internal class SettingsPreferenceFactory(
             )
             isIconSpaceReserved = false
             setOnPreferenceClickListener {
-                showThoughtsServerDialog(secretStore)
+                // Signed in: the server and its devices. Without a token: Sign In.
+                ServerActivity.openFromSettings(context)
                 true
             }
         }
@@ -339,6 +343,39 @@ internal class SettingsPreferenceFactory(
                 Toast.makeText(app, message, Toast.LENGTH_LONG).show()
             }
             true
+        }
+    }
+
+    /**
+     * "Server agent" (ServerAgentActivity): shown once the server says it runs study sessions (server_agents_v1),
+     * with the key's state ("Key …wxyz · works", "No key yet") as its summary.
+     */
+    fun serverAgentPreference(breadcrumb: String?): Preference = Preference(context).apply {
+        key = "server_agent"
+        isPersistent = false
+        title = getString(R.string.server_agent_title)
+        summary = formatSummary(breadcrumb, getString(R.string.server_agent_summary))
+        isIconSpaceReserved = false
+        isVisible = false
+        setOnPreferenceClickListener {
+            context.startActivity(ServerAgentActivity.intent(context))
+            true
+        }
+        val app = context.applicationContext
+        val settings = this@SettingsPreferenceFactory.fragment
+        settings.lifecycleScope.launch {
+            settings.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                val offered = withContext(Dispatchers.IO) {
+                    runCatching { AgentNoteServerCapabilities.shared.has(ServerAgent.CAPABILITY, AgentNotes.api(app)::capabilities) }
+                        .getOrDefault(false)
+                }
+                isVisible = offered
+                if (!offered) return@repeatOnLifecycle
+                val (status, answer) = ServerAgentRequests.call(app, "GET", ServerAgent.SETTINGS_PATH)
+                if (status in 200..299 && settings.isAdded) {
+                    summary = formatSummary(breadcrumb, ServerAgent.keyLine(ServerAgent.settings(answer)))
+                }
+            }
         }
     }
 
@@ -650,112 +687,6 @@ internal class SettingsPreferenceFactory(
                 } else {
                     appPreferences.setSynchronizationThresholdMegabytes(value)
                     (fragment as? SettingsFragment)?.refreshPreferences()
-                }
-            }
-            .show()
-    }
-
-    private fun showThoughtsServerDialog(secretStore: ThoughtsServerSecretStore) {
-        val configured = secretStore.config()
-        val serverInput = TextInputEditText(context).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            // A new install starts blank: each person runs their own Thoughts server. An address
-            // saved without its token (it was changed to another server) is shown again.
-            setText(ThoughtsServerAddress.dialogPrefill(configured?.baseUrl ?: secretStore.baseUrl()))
-            setSingleLine(true)
-        }
-        val tokenInput = TextInputEditText(context).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine(true)
-        }
-        val serverLayout = TextInputLayout(context).apply {
-            hint = getString(R.string.thoughts_server_url_hint)
-            placeholderText = ThoughtsServerAddress.EXAMPLE_BASE_URL
-            addView(serverInput)
-        }
-        val tokenLayout = TextInputLayout(context).apply {
-            hint = getString(R.string.thoughts_server_token_hint)
-            if (configured != null) helperText = getString(R.string.thoughts_server_token_keep_hint)
-            endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
-            addView(tokenInput)
-        }
-        val horizontalPadding = (24 * context.resources.displayMetrics.density).roundToInt()
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(horizontalPadding, 0, horizontalPadding, 0)
-            addView(serverLayout)
-            addView(tokenLayout)
-        }
-        MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.thoughts_server_title)
-            .setMessage(R.string.thoughts_server_dialog_message)
-            .setView(container)
-            .setNegativeButton(android.R.string.cancel, null)
-            .apply {
-                if (configured != null) {
-                    setNeutralButton(R.string.thoughts_server_clear) { _, _ ->
-                        secretStore.clear()
-                        AgentNotesPush.serverChanged(context)
-                        (fragment as? SettingsFragment)?.refreshPreferences()
-                    }
-                }
-            }
-            .setPositiveButton(R.string.thoughts_server_save_test) { _, _ ->
-                val server = serverInput.text?.toString().orEmpty()
-                // A blank token keeps the saved one while the address stays on the same server
-                // (another path, a trailing slash). The saved token is never sent to another
-                // server: for a new address it is removed and asked for again.
-                val token = ThoughtsServerAddress.tokenForAddress(
-                    tokenInput.text?.toString(), configured?.token, configured?.baseUrl, server,
-                )
-                if (token == null && configured != null) {
-                    val moved = runCatching { secretStore.setAddressAwaitingToken(server) }
-                    Toast.makeText(
-                        context,
-                        moved.exceptionOrNull()?.let { it.message ?: getString(R.string.thoughts_server_connection_failed) }
-                            ?: getString(R.string.thoughts_server_token_needed),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                    if (moved.isSuccess) {
-                        AgentNotesPush.serverChanged(context)
-                        (fragment as? SettingsFragment)?.refreshPreferences()
-                        showThoughtsServerDialog(secretStore)
-                    }
-                    return@setPositiveButton
-                }
-                val saved = runCatching { secretStore.set(server, token.orEmpty()) }
-                if (saved.isFailure) {
-                    Toast.makeText(
-                        context,
-                        saved.exceptionOrNull()?.message ?: getString(R.string.thoughts_server_connection_failed),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                    return@setPositiveButton
-                }
-                AgentNotesPush.serverChanged(context)
-                fragment.lifecycleScope.launch {
-                    val connected = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val config = checkNotNull(secretStore.config())
-                            SyncClient(
-                                config.baseUrl, config.token,
-                                connectionFactory = com.gitlab.mudlej.MjPdfReader.data.sync.TokenConnections.open,
-                            ).library()
-                        }.isSuccess
-                    }
-                    if (fragment.isAdded) {
-                        Toast.makeText(
-                            context,
-                            if (connected) {
-                                ThoughtsSyncScheduler.enqueue(context)
-                                R.string.thoughts_server_connected
-                            } else {
-                                R.string.thoughts_server_connection_failed
-                            },
-                            Toast.LENGTH_LONG,
-                        ).show()
-                        (fragment as? SettingsFragment)?.refreshPreferences()
-                    }
                 }
             }
             .show()
@@ -1404,6 +1335,11 @@ internal class SettingsPreferenceFactory(
 
     private fun dp(value: Int): Int {
         return (value * fragment.resources.displayMetrics.density).roundToInt()
+    }
+
+    companion object {
+        /** Settings › Synchronization › Thoughts server (opens Sign In or the server and its devices). */
+        const val THOUGHTS_SERVER_KEY = "thoughts_server"
     }
 
     private class ThemeChoicePreference(

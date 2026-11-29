@@ -58,6 +58,19 @@ class DocumentFeedbackSyncTest {
         assertFalse(documentFeedbackBelongsTo(JsonParser.parseString("""{"anchor":{"pdf":[]}}""").asJsonObject, documentId))
     }
 
+    @Test fun aRecordMadeInAnHtmlPageWaitsForItsCapabilityAndHoldsNothingElseBack() {
+        // document-feedback.md §8: an older server refuses the whole batch.
+        val inPage = upload.copy(operationId = "op-page", payload = JsonObject().apply { addProperty("view", "html_attachment") })
+        val onPdf = upload.copy(operationId = "op-pdf", payload = JsonObject().apply { addProperty("view", "pdf") })
+        val pending = listOf(inPage, onPdf)
+        val older = documentFeedbackOutboxPlan(listOf(DocumentFeedback.CAPABILITY, DocumentFeedback.KINDS_CAPABILITY,
+            DocumentFeedback.PICTURES_CAPABILITY), false, pending, listOf(row("op-page")))
+        assertEquals(listOf(onPdf), older.uploads)
+        assertEquals(emptyList<String>(), older.superseded) // held, not stale
+        assertEquals(pending, documentFeedbackOutboxPlan(listOf(DocumentFeedback.CAPABILITY, DocumentFeedback.HTML_ATTACHMENT_CAPABILITY),
+            false, pending, emptyList()).uploads)
+    }
+
     @Test fun aRecordWithAKindWaitsForTheKindsCapabilityAndHoldsNothingElseBack() {
         val question = upload.copy(operationId = "op-question", payload = JsonObject().apply { addProperty("kind", "question") })
         val like = upload.copy(operationId = "op-like")

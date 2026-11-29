@@ -45,6 +45,11 @@ class HomeMenuDialog(
         StudyModeControls.bind(
             activity, pref, binding.studyModeSwitch, detail = null, pushLine = null, startSession = null, dismiss = dialog::dismiss,
         )
+        binding.reportProblemRow.setOnClickListener {
+            dialog.dismiss()
+            // After the menu has gone, so the picture shows the screen behind it.
+            activity.window.decorView.post { com.gitlab.mudlej.MjPdfReader.ui.problemreport.ProblemReportDialog(activity).show() }
+        }
         binding.settingsRow.setOnClickListener {
             dialog.dismiss()
             activity.startActivity(Intent(activity, SettingsActivity::class.java))

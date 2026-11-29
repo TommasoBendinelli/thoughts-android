@@ -36,3 +36,19 @@ internal fun libraryDocumentMissingSources(document: JsonObject, capability: Sou
         it.takeIf { value -> value.isJsonPrimitive }?.asString?.takeIf(String::isNotBlank)
     }?.distinct().orEmpty()
 }
+
+/** An imported PDF, as the desktop's Library tells it: marked imported, or its id or source is a PDF. */
+internal fun libraryDocumentImported(document: JsonObject): Boolean {
+    fun text(key: String) = document.get(key)?.takeUnless { it.isJsonNull }?.asString.orEmpty()
+    return document.get("imported")?.takeUnless { it.isJsonNull }?.asBoolean == true ||
+        text("id").endsWith(".pdf", ignoreCase = true) || text("source_file").endsWith(".pdf", ignoreCase = true)
+}
+
+/**
+ * A project's documents as its Library lists them: those built from sources (LaTeX, Markdown) first,
+ * then imported PDFs, each in the Project's order, as on the desktop.
+ */
+internal fun libraryDocumentsInListOrder(documents: List<JsonObject>): List<JsonObject> {
+    val (imported, sourced) = documents.partition(::libraryDocumentImported)
+    return sourced + imported
+}

@@ -25,6 +25,12 @@ class ThoughtsCitationLinkActivity : Activity() {
 
     private fun handle(sourceIntent: Intent) {
         val configuredBaseUrl = ThoughtsServerSecretStore(this).baseUrl()
+        // A reading overlay's open_url: the document on the Overlay tab, on that overlay.
+        parseReadingOverlayLink(sourceIntent.data?.toString(),
+            com.gitlab.mudlej.MjPdfReader.data.sync.ThoughtsServerAddress.citationLinkHosts(configuredBaseUrl))?.let { overlay ->
+            openOverlay(overlay)
+            return
+        }
         val link = sourceIntent.data?.toString()?.let { parseThoughtsCitationLink(it, configuredBaseUrl) }
         if (link == null) {
             openHome(R.string.citation_link_invalid)
@@ -59,6 +65,23 @@ class ThoughtsCitationLinkActivity : Activity() {
         finish()
     }
 
+    private fun openOverlay(link: ReadingOverlayLink) {
+        val file = readingOverlayDocument(link.documentId)
+        if (file == null) {
+            openHome(R.string.reading_overlay_link_document_missing)
+            return
+        }
+        startActivity(
+            Intent(this, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = Uri.fromFile(file)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(EXTRA_READING_OVERLAY_ID, link.overlayId)
+            }
+        )
+        finish()
+    }
+
     private fun openHome(message: Int) {
         startActivity(
             Intent(this, HomeActivity::class.java)
@@ -74,3 +97,7 @@ class ThoughtsCitationLinkActivity : Activity() {
             "com.gitlab.mudlej.MjPdfReader.extra.CITATION_VERSION_CHANGED"
     }
 }
+
+/** The PDF on this phone of the document [documentId] names, for an overlay link; null when it has none. */
+internal fun readingOverlayDocument(documentId: String): File? =
+    DocumentIdentityStore().fileForId(documentId)?.takeIf(File::isFile)

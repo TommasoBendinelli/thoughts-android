@@ -165,7 +165,9 @@ class SyncCommandCoordinator(context: Context) {
         disposition.equivalent?.let { existing ->
             if (existing.phase in setOf(SyncRunPhase.QUEUED, SyncRunPhase.WAITING_NETWORK)) {
                 ThoughtsSyncScheduler.restartPendingOperation(appContext, existing, origin)
-            } else if (origin == ExplicitSyncOrigin.USER_ACTION) {
+            } else if (origin == ExplicitSyncOrigin.USER_ACTION && existing.phase != SyncRunPhase.WAITING_USER) {
+                // A Sync that waits for the user's OK to use mobile data is not running: the app asks
+                // the question again (askAgainForMobileData) instead of showing "Syncing…".
                 ThoughtsSyncScheduler.showRunningNotification(appContext)
                 ThoughtsSyncForegroundService.start(appContext)
             }

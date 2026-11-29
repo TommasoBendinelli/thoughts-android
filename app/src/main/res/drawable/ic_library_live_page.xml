@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- A live web page (the site as it is now): the globe with a dot in the accent colour, as in the desktop Library. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="?colorOnBackground"
+        android:strokeWidth="1.5"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M3.5,12 A8.5,8.5 0,1 0,20.5 12 A8.5,8.5 0,1 0,3.5 12 Z M8.4,12 A3.6,8.5 0,1 0,15.6 12 A3.6,8.5 0,1 0,8.4 12 Z M3.5,12 L20.5,12 M5.2,7.5 L18.8,7.5 M5.2,16.5 L18.8,16.5" />
+    <path
+        android:fillColor="?colorPrimary"
+        android:strokeColor="?colorSurface"
+        android:strokeWidth="1.5"
+        android:pathData="M14.5,18.5 A4,4 0,1 0,22.5 18.5 A4,4 0,1 0,14.5 18.5 Z" />
+</vector>

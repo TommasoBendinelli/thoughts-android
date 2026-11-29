@@ -6,6 +6,7 @@ import android.content.Context
 import com.gitlab.mudlej.MjPdfReader.data.annotation.CommentCreationMetadata
 import com.gitlab.mudlej.MjPdfReader.data.annotation.CommentLocation
 import com.gitlab.mudlej.MjPdfReader.data.annotation.CommentPriority
+import com.gitlab.mudlej.MjPdfReader.data.annotation.commentDisplayAuthor
 import com.gitlab.mudlej.MjPdfReader.data.annotation.firstPrimaryOrNull
 import com.gitlab.mudlej.MjPdfReader.data.annotation.logicalCommentColor
 import com.gitlab.mudlej.MjPdfReader.data.annotation.logicalCommentMutationPayload
@@ -197,7 +198,8 @@ private fun OfflineLogicalComment.toLogicalCommentMessage(): LogicalCommentMessa
         threadRootId = threadRootId,
         parentId = parentId,
         contents = editorValue.text,
-        author = value.string("author"),
+        // The other person's username for a copy from a shared Project (shared_author).
+        author = commentDisplayAuthor(value),
         createdAt = value.string("created_at"),
         updatedAt = value.string("updated_at"),
         chatGptUrl = value.string("chatgpt_url").ifBlank { value.string("chat_gpt_url") },

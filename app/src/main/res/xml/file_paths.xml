@@ -5,5 +5,7 @@
         name="share"
         path="share/" />
     <files-path name="note_attachments" path="note_attachments/" />
+    <!-- Where the camera saves a photo for a feedback comment before it is made into its picture. -->
+    <cache-path name="feedback_camera" path="feedback-camera/" />
     <files-path name="project_exports" path="project_exports/" />
 </paths>

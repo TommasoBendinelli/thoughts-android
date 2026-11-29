@@ -190,7 +190,6 @@ internal class OpenDocumentTabsController(
     private var fullscreen = false
     private var released = false
     private var projects = JsonArray()
-    private var projectNames = emptyMap<Int, String>()
     private var titleTargets = emptyMap<Int, ReaderTitleTarget>()
     private var publicationTitles = emptyMap<String, String>()
     private val sourceIndex = SourceLinkedPdfIndex()
@@ -307,13 +306,6 @@ internal class OpenDocumentTabsController(
         titleTargets = taskEntries.associate { (snapshot, _) ->
             snapshot.taskId to (liveDocuments[snapshot.taskId]?.titleTarget ?: snapshot.titleTarget)
         }
-        projectNames = taskEntries.mapNotNull { (snapshot, _) ->
-            val observed = liveDocuments[snapshot.taskId]
-            val uri = observed?.uri ?: snapshot.documentUri ?: return@mapNotNull null
-            if (isAgentNoteTab(uri)) return@mapNotNull null
-            readerProjectName(projects, observed?.titleTarget ?: snapshot.titleTarget, documentTabPath(uri),
-                PhoneRenderQueue.defaultCanonicalPdfDirectory())?.let { snapshot.taskId to it }
-        }.toMap()
         tabs = buildOpenDocumentTabs(
             snapshots = taskEntries.map { (snapshot, _) ->
                 liveDocuments[snapshot.taskId]?.let { snapshot.copy(documentUri = it.uri, taskLabel = it.title) } ?: snapshot
@@ -407,12 +399,9 @@ internal class OpenDocumentTabsController(
             tabsOnSide(tabs, documentTab, left = true).isNotEmpty()
         popup.menu.add(0, 2, 1, R.string.close_document_tabs_right).isEnabled =
             tabsOnSide(tabs, documentTab, left = false).isNotEmpty()
-        // Like the desktop tab menu. The tab shows its full title elided, so copy the complete name;
-        // a document outside every Library project has no project name to copy.
+        // Like the desktop tab menu. The tab shows its full title elided, so copy the complete name.
         popup.menu.add(0, 3, 2, R.string.copy_document_tab_name)
         val note = isAgentNoteTab(documentTab.documentUri)
-        val projectName = projectNames[documentTab.taskId]
-        if (!note) popup.menu.add(0, 4, 3, R.string.copy_document_tab_project_name).isEnabled = projectName != null
         // Paste into Codex or Claude: the document, its source and the reader's place.
         if (!note) popup.menu.add(0, 6, 4, R.string.copy_document_for_agent)
         // Notes an agent sent about this document; known only for a Library document.
@@ -423,9 +412,6 @@ internal class OpenDocumentTabsController(
                 1, 2 -> closeSide(documentTab, left = item.itemId == 1)
                 3 -> activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(
                     ClipData.newPlainText(documentTab.title, documentTab.title),
-                )
-                4 -> activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(
-                    ClipData.newPlainText(projectName, projectName),
                 )
                 6 -> copyForAgent(documentTab)
                 7 -> activity.startActivity(com.gitlab.mudlej.MjPdfReader.ui.agentnotes.AgentNotesListActivity.intent(

@@ -18,7 +18,8 @@ class ReaderMenuActionLayoutTest {
                 ConfigurableAction.PUT_IN_LIBRARY,
                 ConfigurableAction.SWITCH_THEME,
                 ConfigurableAction.SEARCH,
-                ConfigurableAction.BOOKMARK_PAGE,
+                // Agent notes took Bookmark Page's place.
+                ConfigurableAction.AGENT_NOTES,
                 ConfigurableAction.READING_DIRECTION,
                 ConfigurableAction.FULLSCREEN,
                 ConfigurableAction.SHARE,
@@ -32,6 +33,7 @@ class ReaderMenuActionLayoutTest {
                 ConfigurableAction.REVIEW_CARDS,
                 ConfigurableAction.USER_NOTES,
                 ConfigurableAction.AGENT_EDITS,
+                ConfigurableAction.READING_OVERLAYS,
             ),
             layout.pages,
         )
@@ -49,19 +51,17 @@ class ReaderMenuActionLayoutTest {
             ConfigurableAction.LINKS_IN_FILE,
             ConfigurableAction.SETTINGS,
             ConfigurableAction.ABOUT,
+            // Still offered for the toolbar and the shortcut bar.
+            ConfigurableAction.BOOKMARK_PAGE,
         )
 
         assertTrue(menuActions.intersect(omittedActions).isEmpty())
     }
 
     @Test
-    fun readerNavigationActionsRemainContextualAndOrdered() {
+    fun readerMenuLeavesJumpBackAndForwardToTheToolbarArrows() {
         assertEquals(
-            listOf(
-                ConfigurableAction.NAV_BACK,
-                ConfigurableAction.NAV_FORWARD,
-                ConfigurableAction.NAV_HISTORY,
-            ),
+            listOf(ConfigurableAction.NAV_HISTORY),
             readerMenuActionLayout().navigation,
         )
     }

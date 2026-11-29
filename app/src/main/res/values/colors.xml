@@ -63,4 +63,6 @@
     <color name="review_feedback_positive">#2E7D32</color>
     <color name="review_feedback_negative">#C62828</color>
     <color name="review_feedback_on_selected">#FFFFFF</color>
+    <color name="review_feedback_question">#1565C0</color>
+    <color name="review_feedback_comment">#5E35B1</color>
 </resources>

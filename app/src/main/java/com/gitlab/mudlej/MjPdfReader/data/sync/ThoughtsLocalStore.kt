@@ -46,6 +46,10 @@ object ThoughtsLocalStore {
     fun reviewCardFeedback(): File = File(root(), "reviews/card-feedback.json")
     /** Liked/disliked passages of Library PDFs read normally (document_feedback records). */
     fun documentFeedback(): File = File(root(), "reviews/document-feedback.json")
+    /** The pictures of document feedback comments, one file per object named by its SHA-256 (document-feedback.md §12). */
+    fun feedbackPictures(): File = File(root(), "reviews/feedback-pictures")
+    /** Agents' reading guides over Library PDFs (reading_overlay records) and the user's deletions in them. */
+    fun readingOverlays(): File = File(root(), "reviews/reading-overlays.json")
     fun reviewIncoming(): File = File(root(), "reviews/incoming")
     fun reviewOutgoing(): File = File(root(), "reviews/outgoing")
     fun reviewOutgoingCards(): File = File(root(), "reviews/outgoing-cards")

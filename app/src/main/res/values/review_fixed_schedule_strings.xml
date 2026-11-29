@@ -19,6 +19,7 @@
     <string name="review_interval_apply">Apply</string>
     <string name="review_interval_due">Due %1$s</string>
     <string name="review_interval_invalid">Enter a positive number, such as 1.5.</string>
+    <string name="review_interval_project_max">A project card comes back within a week: by %1$s at the latest.</string>
     <string name="review_interval_future_date">Choose a future date.</string>
     <string-array name="review_interval_units">
         <item>minutes</item><item>hours</item><item>days</item><item>weeks</item><item>months</item>

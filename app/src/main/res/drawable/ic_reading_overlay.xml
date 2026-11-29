@@ -1,0 +1,26 @@
+<!-- Written for Thoughts. License is GPLv3. -->
+<!-- Reading overlay: lines of a page, two of them washed (read, skim) and one underlined (a note). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:tint="?colorOnBackground"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:fillAlpha="0.38"
+        android:pathData="M3,4h18v5H3z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M5,6h14v1H5z" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillAlpha="0.38"
+        android:pathData="M3,10.5h13v5H3z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M5,12.5h9v1H5z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M5,17.5h11v1H5zM3,20h15v1.6H3z" />
+</vector>

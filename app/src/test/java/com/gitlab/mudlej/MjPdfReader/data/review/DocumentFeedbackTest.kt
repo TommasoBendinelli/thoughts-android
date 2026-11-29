@@ -373,6 +373,60 @@ class DocumentFeedbackTest {
         assertThrows(IllegalArgumentException::class.java) { DocumentFeedback.edit(like.id, neutral, "x", "mac-okular") }
     }
 
+    // Shared Projects: a comment copied from the other person's Library (spec §13) ----------------
+
+    /** The server's copy of the other person's Comment…: kind `other`, with the server-set `shared_author`. */
+    private fun sharedCopy(): ReviewCardFeedback.Feedback = parse(example).payload.deepCopy().apply {
+        addProperty("polarity", "neutral")
+        addProperty("kind", "other")
+        addProperty("comment", "Their comment")
+        add("shared_author", JsonParser.parseString("""{"username":"alex"}"""))
+    }.let { DocumentFeedback.parse(it)!! }
+
+    @Test fun aSharedCopyNamesTheOtherPersonAndOwnRecordsNobody() {
+        val copy = sharedCopy()
+        assertEquals("alex", copy.sharedAuthor)
+        assertEquals(ReviewCardFeedback.Kind.OTHER, copy.kind)
+        DocumentFeedback.installServer(listOf(copy.payload))
+        assertEquals("alex", DocumentFeedback.find(copy.id)!!.sharedAuthor)
+        assertNull(parse(example).sharedAuthor)
+        assertNull(DocumentFeedback.create(neutral, "Mine", anchor(), "android", kind = ReviewCardFeedback.Kind.OTHER).sharedAuthor)
+        // A field that is not a username names nobody, and the record is still read.
+        listOf("null", "\"alex\"", "{}", "{\"username\":\"  \"}", "{\"username\":7}").forEach { value ->
+            val odd = DocumentFeedback.parse(copy.payload.deepCopy().apply { add("shared_author", JsonParser.parseString(value)) })
+            assertNull(value, odd!!.sharedAuthor)
+        }
+    }
+
+    @Test fun editingResolvingDeletingAndUndoingASharedCopyKeepItsSharedAuthor() {
+        val copy = sharedCopy()
+        DocumentFeedback.installServer(listOf(copy.payload))
+        val stored = copy.payload.get("shared_author")
+        val edited = DocumentFeedback.edit(copy.id, neutral, "Their comment, answered", "android", kind = ReviewCardFeedback.Kind.OTHER)!!
+        assertEquals(stored, edited.payload.get("shared_author"))
+        val resolved = DocumentFeedback.resolve(copy.id, true, "android")!!
+        assertEquals(stored, resolved.payload.get("shared_author"))
+        val reopened = DocumentFeedback.resolve(copy.id, false, "android")!!
+        assertEquals(stored, reopened.payload.get("shared_author"))
+        val tombstone = DocumentFeedback.remove(copy.id, "android")!!
+        assertEquals(stored, tombstone.payload.get("shared_author"))
+        val restored = DocumentFeedback.undo(tombstone, "android")
+        assertEquals(stored, restored.payload.get("shared_author"))
+        assertEquals("alex", restored.sharedAuthor)
+        // Every write that goes to the server carries it unchanged.
+        assertEquals(stored, DocumentFeedback.pendingUploads().single().payload.get("shared_author"))
+        // Changing the passage makes a new record from scratch: it carries the field over too.
+        val moved = DocumentFeedback.replacePassage(copy.id, neutral, "Their comment, answered", widerAnchor(), "android",
+            kind = ReviewCardFeedback.Kind.OTHER)
+        assertEquals(stored, moved.created.payload.get("shared_author"))
+        assertEquals("alex", DocumentFeedback.find(moved.created.id)!!.sharedAuthor)
+        assertEquals(stored, moved.tombstone.payload.get("shared_author"))
+        // One's own record moved to another passage stays one's own.
+        val mine = DocumentFeedback.create(neutral, "Mine", anchor(), "android", kind = ReviewCardFeedback.Kind.OTHER)
+        assertFalse(DocumentFeedback.replacePassage(mine.id, neutral, "Mine", widerAnchor(), "android",
+            kind = ReviewCardFeedback.Kind.OTHER).created.payload.has("shared_author"))
+    }
+
     // Change passage: a new record on the new passage, the old one deleted ----------------------
 
     private fun widerAnchor() = anchor().copy(
@@ -698,12 +752,62 @@ class DocumentFeedbackTest {
         assertNull(DocumentFeedback.find(feedbackId))
     }
 
-    @Test fun feedbackMadeInAnHtmlAttachmentIsSkippedOnThePhone() {
-        val attachment = JsonParser.parseString(example).asJsonObject.apply {
-            addProperty("view", "html_attachment")
-            getAsJsonObject("anchor").getAsJsonObject("pdf").add("regions", com.google.gson.JsonArray())
+    /** §8: feedback made in an HTML attachment page, as the Mac (or a live page here) makes it. */
+    private fun inPage() = JsonParser.parseString(example).asJsonObject.apply {
+        addProperty("view", "html_attachment")
+        getAsJsonObject("anchor").apply {
+            getAsJsonObject("pdf").add("regions", com.google.gson.JsonArray())
+            add("html_attachment", JsonParser.parseString(
+                """{"path":"docs-course/tex/support/html/models.html","sha256":"${"ab".repeat(32)}","future":1}"""))
+            add("page_state", JsonParser.parseString("""{"hash":"#curves"}"""))
         }
-        DocumentFeedback.installServer(listOf(attachment))
-        assertEquals(emptyList<ReviewCardFeedback.Feedback>(), DocumentFeedback.all())
+    }
+
+    @Test fun feedbackMadeInAnHtmlAttachmentIsKeptAndListedButNeverDrawnOnThePdf() {
+        DocumentFeedback.installServer(listOf(inPage()))
+        val record = DocumentFeedback.find(feedbackId)!!
+        // Kept whole, unknown fields included.
+        assertEquals(inPage(), record.payload)
+        assertTrue(record.isInHtmlAttachment)
+        assertEquals("docs-course/tex/support/html/models.html", record.htmlAttachmentPath)
+        assertEquals("ab".repeat(32), record.htmlAttachmentSha256)
+        assertEquals("#curves", record.pageHash)
+        assertEquals(listOf(record), DocumentFeedback.forDocument(documentId))
+        // Never drawn on the PDF, on its version or any other, nor offered as "from earlier versions".
+        assertFalse(DocumentFeedback.shownOn(record, pdfSha))
+        assertFalse(DocumentFeedback.offeredAsEarlier(record, pdfSha))
+        assertFalse(DocumentFeedback.offeredAsEarlier(record, "a".repeat(64)))
+        // An edit keeps the page (the anchor and the view are fixed by the first write).
+        val edited = DocumentFeedback.edit(feedbackId, Polarity.NEGATIVE, "Not this", "android-x", Instant.parse("2026-11-23T10:00:00Z"))!!
+        assertEquals(inPage().get("anchor"), edited.payload.get("anchor"))
+        assertEquals("html_attachment", edited.payload.get("view").asString)
+        assertEquals(edited, DocumentFeedback.find(feedbackId))
+        // A PDF record is not one.
+        assertFalse(parse(example).isInHtmlAttachment)
+        assertNull(parse(example).htmlAttachmentPath)
+    }
+
+    @Test fun feedbackInAnHtmlAttachmentBreakingTheRulesIsRefused() {
+        fun mutated(edit: JsonObject.() -> Unit) = DocumentFeedback.parse(inPage().apply(edit))
+        assertTrue(mutated { } != null)
+        // No page state is no page state; no regions at all is no regions.
+        assertTrue(mutated { getAsJsonObject("anchor").remove("page_state") } != null)
+        assertTrue(mutated { getAsJsonObject("anchor").getAsJsonObject("pdf").remove("regions") } != null)
+        // The page is required, with its SHA-256; there is no area on the PDF; the document stays required.
+        assertNull(mutated { getAsJsonObject("anchor").remove("html_attachment") })
+        assertNull(mutated { getAsJsonObject("anchor").getAsJsonObject("html_attachment").addProperty("sha256", "ab") })
+        assertNull(mutated { getAsJsonObject("anchor").getAsJsonObject("html_attachment").addProperty("path", "") })
+        assertNull(mutated { getAsJsonObject("anchor").getAsJsonObject("html_attachment").addProperty("path", 7) })
+        assertNull(mutated { getAsJsonObject("anchor").getAsJsonObject("pdf").add("regions", JsonParser.parseString(
+            """[{"page":1,"rect":[0.1,0.1,0.2,0.2]}]""")) })
+        assertNull(mutated { getAsJsonObject("anchor").remove("pdf") })
+        assertNull(mutated { add("view", com.google.gson.JsonNull.INSTANCE) })
+        assertNull(mutated { addProperty("view", 1) })
+        // A drawing in a page (§10.1) is not kept on this phone.
+        assertNull(mutated {
+            addProperty("polarity", "neutral"); addProperty("kind", "drawing")
+            add("drawing", JsonParser.parseString("""{"strokes":[{"points":[[0.1,0.2]]}],"snapshot":{"object_sha256":"${"c".repeat(64)}",""" +
+                """"media_type":"image/png","width":10,"height":10}}"""))
+        })
     }
 }

@@ -40,4 +40,17 @@ class LibraryDocumentSourceCapabilityTest {
         assertEquals(listOf("notes/shared.md"), libraryDocumentMissingSources(document, SourcePdfCapability.SOURCE_LINKED))
         assertEquals(emptyList<String>(), libraryDocumentMissingSources(document, SourcePdfCapability.NOT_SOURCE_LINKED))
     }
+
+    // As on the desktop: documents built from sources first, then imported PDFs, each in the
+    // Project's order (the phone listed them mixed).
+    @Test fun documentsBuiltFromSourcesComeBeforeImportedPdfs() {
+        val documents = listOf(
+            """{"id":"a.tex","name":"A","source_file":"tex/source/a.tex"}""",
+            """{"id":"paper.pdf","name":"Paper","imported":true}""",
+            """{"id":"b.md","name":"B","source_file":"markdown/source/b.md"}""",
+            """{"id":"c","name":"C","source_file":"third_party/c.pdf"}""",
+            """{"id":"d.md","name":"D","source_file":"markdown/source/d.md"}""",
+        ).map { JsonParser.parseString(it).asJsonObject }
+        assertEquals(listOf("A", "B", "D", "Paper", "C"), libraryDocumentsInListOrder(documents).map { it.get("name").asString })
+    }
 }

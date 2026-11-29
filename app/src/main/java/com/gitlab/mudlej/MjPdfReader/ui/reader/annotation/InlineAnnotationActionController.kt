@@ -178,6 +178,12 @@ class InlineAnnotationActionController(
      * document feedback highlight. One selection never creates both kinds.
      */
     var documentFeedback: ReviewFeedbackActions? = null
+
+    /**
+     * Open in Agent Notes in the long-press menu: opens the page under the press in Agent Notes, where it is
+     * drawn on, commented and sent (in place of the agent bar under the page, 28 Nov 2026). Null hides it.
+     */
+    var openInAgentNotes: ((Float, Float) -> Unit)? = null
     private var lastFeedbackTapDownTime = Long.MIN_VALUE
     private var activeHighlightAnnotation: PDFView.HighlightAnnotation? = null
     private var selectionBoundsInPdf: RectF? = null
@@ -210,8 +216,9 @@ class InlineAnnotationActionController(
             activity.getString(R.string.copy_document_for_agent),
             null,
         )
-        binding.textSelectionFeedbackLikeButton.setOnClickListener { giveFeedback(ReviewFeedbackActions.Action.LIKE) }
-        binding.textSelectionFeedbackDislikeButton.setOnClickListener { giveFeedback(ReviewFeedbackActions.Action.DISLIKE) }
+        // One Feedback button (28 Nov 2026): the editor it opens offers Like and Dislike. Its two-colour icon keeps its colours.
+        binding.textSelectionFeedbackButton.iconTint = null
+        binding.textSelectionFeedbackButton.setOnClickListener { giveFeedback(ReviewFeedbackActions.Action.FEEDBACK) }
         binding.textSelectionFeedbackQuestionButton.setOnClickListener { giveFeedback(ReviewFeedbackActions.Action.QUESTION) }
         binding.textSelectionFeedbackCommentButton.setOnClickListener { giveFeedback(ReviewFeedbackActions.Action.COMMENT) }
         binding.textSelectionSavePassageButton.setOnClickListener { saveFeedbackPassage() }
@@ -387,7 +394,7 @@ class InlineAnnotationActionController(
         } else {
             null
         }
-        if (annotation == null && request == null && !canAddReviewCard()) {
+        if (annotation == null && request == null && !canAddReviewCard() && openInAgentNotes == null) {
             return
         }
         showLongPressMenu(event, annotation, request)
@@ -443,12 +450,17 @@ class InlineAnnotationActionController(
                 menu.add(0, MENU_ADD_REVIEW_CARD, 2, R.string.manual_review_add_card)
                     .setIcon(R.drawable.ic_comment_add)
             }
+            if (openInAgentNotes != null) {
+                menu.add(0, MENU_OPEN_IN_AGENT_NOTES, 3, R.string.open_in_agent_notes)
+                    .setIcon(R.drawable.ic_agent_note)
+            }
             setForceShowIcon(true)
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     MENU_COMMENT -> showCommentEditorDialog(annotation, request)
                     MENU_EDIT_SOURCE -> selectionSourceRequest(annotation, request)?.let(onEditSource)
                     MENU_ADD_REVIEW_CARD -> onAddReviewCard(event.x, event.y)
+                    MENU_OPEN_IN_AGENT_NOTES -> openInAgentNotes?.invoke(event.x, event.y)
                 }
                 true
             }
@@ -502,8 +514,9 @@ class InlineAnnotationActionController(
 
         activeHighlightAnnotation = null
         binding.pdfView.clearSelectedHighlightAnnotation()
-        val feedbackActions = binding.pdfView.getHighlightRequest()?.let(::feedbackActionsFor)
-        showReviewFeedbackActions(feedbackActions != null, feedbackActions?.offersQuestion == true)
+        val request = binding.pdfView.getHighlightRequest()
+        val feedbackActions = request?.let(::feedbackActionsFor)
+        showReviewFeedbackActions(feedbackActions, question = request?.let(::questionActionsFor) != null)
         binding.textSelectionStrikethroughButton.visibility = View.VISIBLE
         binding.textSelectionCopyButton.visibility = View.VISIBLE
         binding.textSelectionShareButton.visibility = View.VISIBLE
@@ -526,19 +539,22 @@ class InlineAnnotationActionController(
         showCard(viewBounds)
     }
 
-    private fun showReviewFeedbackActions(visible: Boolean, question: Boolean = false) {
-        val visibility = if (visible) View.VISIBLE else View.GONE
-        binding.textSelectionFeedbackLikeButton.visibility = visibility
-        binding.textSelectionFeedbackDislikeButton.visibility = visibility
+    /**
+     * Feedback (Like or Dislike in its editor), Question… and, on a document, Comment…. In a card's answer the
+     * Feedback editor has its own text, so Comment… is left out, and Question… asks about the document.
+     */
+    private fun showReviewFeedbackActions(actions: ReviewFeedbackActions?, question: Boolean = false) {
+        val visible = actions != null
+        binding.textSelectionFeedbackButton.visibility = if (visible) View.VISIBLE else View.GONE
         binding.textSelectionFeedbackQuestionButton.visibility = if (visible && question) View.VISIBLE else View.GONE
-        binding.textSelectionFeedbackCommentButton.visibility = visibility
+        binding.textSelectionFeedbackCommentButton.visibility = if (actions?.offersQuestion == true) View.VISIBLE else View.GONE
     }
 
     /** Only Save passage and Cancel while a feedback highlight's passage is being changed. */
     private fun showPassageChangeActions(viewBounds: RectF?) {
         activeHighlightAnnotation = null
         binding.pdfView.clearSelectedHighlightAnnotation()
-        showReviewFeedbackActions(false)
+        showReviewFeedbackActions(null)
         listOf(
             binding.textSelectionCopyButton, binding.textSelectionStrikethroughButton, binding.textSelectionShareButton,
             binding.textSelectionAddReviewButton, binding.textSelectionNoteButton, binding.textSelectionTranslateButton,
@@ -587,11 +603,23 @@ class InlineAnnotationActionController(
         return documentFeedback?.takeIf { it.qualifies(request) }
     }
 
+    /**
+     * Where Question… goes: the selection's own feedback when it takes questions (a document), else the
+     * document's, so a question on a card's answer during a review is a question on the document (card
+     * feedback has no questions; Comment… there opened Like/Dislike instead).
+     */
+    private fun questionActionsFor(request: PDFView.HighlightRequest): ReviewFeedbackActions? {
+        feedbackActionsFor(request)?.takeIf { it.offersQuestion }?.let { return it }
+        if (request.selectedText.isBlank()) return null
+        return documentFeedback?.takeIf { it.offersQuestion && it.qualifies(request) }
+    }
+
     private fun giveFeedback(action: ReviewFeedbackActions.Action) {
         val request = binding.pdfView.getHighlightRequest() ?: return
-        val actions = feedbackActionsFor(request) ?: return
+        val actions = (if (action == ReviewFeedbackActions.Action.QUESTION) questionActionsFor(request) else feedbackActionsFor(request))
+            ?: return
         actions.give(request, action)
-        // Like and Dislike are saved at once; Comment… saves from its editor. Either way the selection goes.
+        // Every action saves from its editor (Like and Dislike from code still save at once). Either way the selection goes.
         binding.pdfView.clearTextSelection()
     }
 
@@ -630,7 +658,7 @@ class InlineAnnotationActionController(
     private fun showHighlightAnnotationActions(annotation: PDFView.HighlightAnnotation) {
         activeHighlightAnnotation = annotation
         binding.pdfView.setSelectedHighlightAnnotation(annotation)
-        showReviewFeedbackActions(false)
+        showReviewFeedbackActions(null)
         showPassageChangeButtons(false)
         binding.textSelectionMoreButton.visibility = View.GONE
         val textActionVisibility = if (annotation.quote.isBlank()) View.GONE else View.VISIBLE
@@ -1151,13 +1179,15 @@ class InlineAnnotationActionController(
         private const val MENU_COMMENT = 1
         private const val MENU_EDIT_SOURCE = 2
         private const val MENU_ADD_REVIEW_CARD = 3
+        private const val MENU_OPEN_IN_AGENT_NOTES = 4
         private const val COPY_FOR_AGENT_ITEM = 1
     }
 }
 
 /** Review card feedback on text selections and drawn highlights; see [InlineAnnotationActionController.reviewFeedback]. */
 interface ReviewFeedbackActions {
-    enum class Action { LIKE, DISLIKE, QUESTION, COMMENT }
+    /** FEEDBACK opens the editor with nothing chosen yet: Like or Dislike is picked there. */
+    enum class Action { LIKE, DISLIKE, FEEDBACK, QUESTION, COMMENT }
 
     /** Questions are comments on a document; a card's answer takes likes, dislikes and comments. */
     val offersQuestion: Boolean get() = false

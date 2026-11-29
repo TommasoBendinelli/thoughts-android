@@ -54,7 +54,9 @@ class ReviewAnswerDraftTest {
         // Clearing a note removes it.
         draft.setNote("other", "")
         assertEquals(mapOf("g1" to "second step still vague"), draft.recordedNotes())
-        assertEquals(500, ReviewAnswerDraft().apply { setNote("g1", "y".repeat(700)) }.note("g1").length)
+        // Long notes are kept; only past 20000 characters cut.
+        assertEquals(700, ReviewAnswerDraft().apply { setNote("g1", "y".repeat(700)) }.note("g1").length)
+        assertEquals(20000, ReviewAnswerDraft().apply { setNote("g1", "y".repeat(20500)) }.note("g1").length)
         // The next card starts empty.
         val next = ReviewAnswerDraft("next")
         assertEquals(emptyMap<String, String>(), next.recordedNotes())

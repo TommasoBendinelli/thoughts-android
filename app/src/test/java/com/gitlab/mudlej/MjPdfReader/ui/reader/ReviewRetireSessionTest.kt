@@ -19,13 +19,17 @@ class ReviewRetireSessionTest {
         val revealed = reviewSessionMenuActions(hasCard = true, answerVisible = true)
         assertEquals(listOf(
             ReviewSessionMenuAction.FOCUS, ReviewSessionMenuAction.MORE_INFO, ReviewSessionMenuAction.COPY_FOR_AGENT,
-            ReviewSessionMenuAction.EDIT, ReviewSessionMenuAction.AGENT_CONVERSATIONS, ReviewSessionMenuAction.KIND,
-            ReviewSessionMenuAction.SKIP, ReviewSessionMenuAction.UNDO, ReviewSessionMenuAction.HIDE_AGAIN, ReviewSessionMenuAction.RETIRE,
+            ReviewSessionMenuAction.EDIT, ReviewSessionMenuAction.KIND,
+            ReviewSessionMenuAction.SKIP, ReviewSessionMenuAction.UNDO, ReviewSessionMenuAction.RETIRE,
             ReviewSessionMenuAction.DELETE, ReviewSessionMenuAction.END,
         ), revealed)
         val hidden = reviewSessionMenuActions(hasCard = true, answerVisible = false)
         assertEquals(hidden.indexOf(ReviewSessionMenuAction.DELETE) - 1, hidden.indexOf(ReviewSessionMenuAction.RETIRE))
-        assertFalse(ReviewSessionMenuAction.HIDE_AGAIN in hidden)
+        // No Agent conversations or Hide again any more (22 Nov 2026): Back to before step hides the answer again.
+        assertEquals(listOf("BACK_TO_BEFORE", "COPY_FOR_AGENT", "DELETE", "EDIT", "END", "FLIP", "FOCUS", "FOLLOW_PROJECT", "KIND",
+            "MORE_INFO", "RETIRE", "SKIP", "UNDO"), ReviewSessionMenuAction.entries.map { it.name }.sorted())
+        val lockedRevealed = reviewSessionMenuActions(hasCard = true, answerVisible = true, beforeLocked = true)
+        assertEquals(lockedRevealed.indexOf(ReviewSessionMenuAction.UNDO) + 1, lockedRevealed.indexOf(ReviewSessionMenuAction.BACK_TO_BEFORE))
         // Flip is in the menu while the answer is covered (the bar has only Reveal), not once it shows.
         assertEquals(hidden.indexOf(ReviewSessionMenuAction.SKIP) + 1, hidden.indexOf(ReviewSessionMenuAction.FLIP))
         assertFalse(ReviewSessionMenuAction.FLIP in revealed)

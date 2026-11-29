@@ -7,11 +7,55 @@
     android:background="?android:attr/colorBackground"
     android:orientation="vertical">
 
+    <!-- The bar keeps one shape (the arrows used to disappear sometimes): Home, the
+         notes pager, then Back and Forward where the reader has them, and the menu. The note's title
+         is its tab's, as a document's is; its state has the line under the tabs. -->
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/agentNoteToolbar"
         android:layout_width="match_parent"
         android:layout_height="?attr/actionBarSize"
-        app:titleTextAppearance="?attr/textAppearanceTitleMedium" />
+        app:contentInsetStartWithNavigation="0dp"
+        app:titleTextAppearance="?attr/textAppearanceTitleMedium">
+
+        <!-- All notes in the order they were sent: previous, where this one is, next; dimmed where
+             it cannot go. -->
+        <LinearLayout
+            android:id="@+id/agentNotePager"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/agentNotePrevious"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/agent_note_previous"
+                android:src="@drawable/ic_chevron_left"
+                app:tint="?attr/colorOnSurface" />
+
+            <TextView
+                android:id="@+id/agentNotePosition"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFeatureSettings="tnum"
+                android:gravity="center"
+                android:maxLines="1"
+                android:minWidth="56dp"
+                android:textAppearance="?attr/textAppearanceTitleSmall"
+                android:textColor="?attr/colorOnSurface" />
+
+            <ImageButton
+                android:id="@+id/agentNoteNext"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/agent_note_next"
+                android:src="@drawable/ic_chevron_right"
+                app:tint="?attr/colorOnSurface" />
+        </LinearLayout>
+    </com.google.android.material.appbar.MaterialToolbar>
 
     <!-- The reader's open-document tabs: this notes window is one of them, so the PDFs are one tap away. -->
     <com.google.android.material.tabs.TabLayout
@@ -34,6 +78,37 @@
         app:tabSelectedTextColor="?attr/colorOnSurface"
         app:tabTextAppearance="@style/TextAppearance.Material3.LabelLarge"
         app:tabTextColor="?attr/colorOnSurfaceVariant" />
+
+    <!-- The note's title in full (a tab shortens it, and the tabs may be hidden), and under it its
+         state ("Sent ✓ · waiting for the agent", "Sending…", "Your reply") when it has one. -->
+    <LinearLayout
+        android:id="@+id/agentNoteHeader"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="6dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/agentNoteTitleLine"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textAppearance="?attr/textAppearanceTitleSmall"
+            android:textColor="?attr/colorOnSurface" />
+
+        <TextView
+            android:id="@+id/agentNoteStateLine"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <!-- Who answers a reply to this note, always in view under its title: a state mark, whether an
          agent listens and which, and Change to choose another (server agent_note_answer_by_v1).

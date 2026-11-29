@@ -19,6 +19,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import com.gitlab.mudlej.MjPdfReader.ui.reader.navigation.ReaderNoteHistory
 import com.gitlab.mudlej.MjPdfReader.BuildConfig
 import com.gitlab.mudlej.MjPdfReader.R
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNote
@@ -110,16 +111,24 @@ class AgentNoteActivityInstrumentedTest {
     @Test fun theNoteWindowIsTitledByTheNoteAndIsASelectedDocumentTab() {
         ActivityScenario.launch<AgentNoteActivity>(AgentNoteActivity.intent(context, noteId)).use { scenario ->
             val title = "Test note ${TestRunIdentity.id}"
-            awaitCondition("the note's title is in the bar and on the selected tab") {
+            // The title is the selected tab's, as a document's is; the bar keeps Home, the notes pager,
+            // Back and Forward and the menu, without the title.
+            awaitCondition("the note's title is on the selected tab, not in the bar") {
                 var shown = false
                 scenario.onActivity { activity ->
                     val tabs = activity.findViewById<com.google.android.material.tabs.TabLayout>(R.id.agentNoteTabs)
                     val selected = tabs.getTabAt(tabs.selectedTabPosition)
-                    shown = activity.supportActionBar?.title?.toString() == title &&
-                        tabs.visibility == View.VISIBLE && selected?.contentDescription == title
+                    val options = activity.supportActionBar?.displayOptions ?: 0
+                    shown = options and androidx.appcompat.app.ActionBar.DISPLAY_SHOW_TITLE == 0 &&
+                        tabs.visibility == View.VISIBLE && selected?.contentDescription == title &&
+                        activity.findViewById<android.widget.TextView>(R.id.agentNotePosition).text.isNotBlank()
                 }
                 shown
             }
+            // A picture of the bar for a look (/data/local/tmp/agent-note-bar.png), once the window settled.
+            android.os.SystemClock.sleep(1500)
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .executeShellCommand("screencap -p /data/local/tmp/agent-note-bar.png").close()
             scenario.onActivity { activity ->
                 assertTrue("the notes window is its own task, not the launcher's", activity.isTaskRoot)
             }
@@ -171,9 +180,9 @@ class AgentNoteActivityInstrumentedTest {
             awaitCondition("the reply is sent") { api.posted.isNotEmpty() }
             // The note stays open after sending, with the drawing, until the agent answers.
             awaitCondition("the note shows it was sent") {
-                var subtitle: CharSequence? = null
-                scenario.onActivity { subtitle = it.supportActionBar?.subtitle }
-                subtitle?.toString()?.startsWith("Sent") == true || subtitle?.toString()?.startsWith("Saved") == true
+                var state: CharSequence? = null
+                scenario.onActivity { state = it.findViewById<android.widget.TextView>(R.id.agentNoteStateLine).text }
+                state?.toString()?.startsWith("Sent") == true || state?.toString()?.startsWith("Saved") == true
             }
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
             scenario.onActivity { assertEquals(1, it.canvas().document!!.strokes.size) }
@@ -220,9 +229,9 @@ class AgentNoteActivityInstrumentedTest {
                 assertEquals("", activity.findViewById<EditText>(R.id.agentNoteCommentField).text.toString())
             }
             awaitCondition("the reply is on its way") {
-                var subtitle: CharSequence? = null
-                scenario.onActivity { subtitle = it.supportActionBar?.subtitle }
-                subtitle?.toString()?.contains("Sending") == true
+                var state: CharSequence? = null
+                scenario.onActivity { state = it.findViewById<android.widget.TextView>(R.id.agentNoteStateLine).text }
+                state?.toString()?.contains("Sending") == true
             }
             scenario.onActivity { activity ->
                 // Only Send waits: no spinner over the note, the drawing and the comment stay usable.
@@ -254,7 +263,51 @@ class AgentNoteActivityInstrumentedTest {
         assertEquals(1, JsonParser.parseString(posted.strokes).asJsonObject.getAsJsonArray("strokes").size())
     }
 
+    @Test fun backOnANoteNoReaderArrowShowedGoesBackToTheDocumentReadLast() {
+        // A PDF open in a reader tab, then the note opened from elsewhere (the list, a notification):
+        // Back brings the document to the front again.
+        val pdf = java.io.File(com.gitlab.mudlej.MjPdfReader.data.render.PhoneRenderQueue.defaultCanonicalPdfDirectory(),
+            "back-to-document-${TestRunIdentity.id}.pdf")
+        try {
+            val document = android.graphics.pdf.PdfDocument()
+            try {
+                val page = document.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(600, 800, 1).create())
+                page.canvas.drawText("The document read last", 45f, 65f, android.graphics.Paint().apply { textSize = 18f })
+                document.finishPage(page)
+                pdf.parentFile!!.mkdirs()
+                pdf.outputStream().use(document::writeTo)
+            } finally { document.close() }
+            val readerIntent = Intent(context, com.gitlab.mudlej.MjPdfReader.ui.reader.MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                setDataAndType(android.net.Uri.fromFile(pdf), "application/pdf")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ActivityScenario.launch<com.gitlab.mudlej.MjPdfReader.ui.reader.MainActivity>(readerIntent).use { reader ->
+                var readerTask = -1
+                reader.onActivity { readerTask = it.taskId }
+                awaitCondition("the reader tab is the document read last") { ReaderNoteHistory.lastReaderTaskId == readerTask }
+                ActivityScenario.launch<AgentNoteActivity>(AgentNoteActivity.intent(context, noteId)).use { scenario ->
+                    fun backItem(activity: AgentNoteActivity): android.view.MenuItem {
+                        val menu = activity.findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.agentNoteToolbar).menu
+                        return (0 until menu.size()).map { menu.getItem(it) }.single { it.title == activity.getString(R.string.nav_back) }
+                    }
+                    awaitCondition("Back is offered on the note") {
+                        var enabled = false
+                        scenario.onActivity { enabled = backItem(it).isEnabled }
+                        enabled
+                    }
+                    scenario.onActivity { it.onOptionsItemSelected(backItem(it)) }
+                    awaitCondition("the document is in front again") { reader.state == Lifecycle.State.RESUMED }
+                }
+            }
+        } finally {
+            pdf.delete()
+        }
+    }
+
     @Test fun numberToolDropsNumberedMarkersThatAreSent() {
+        // No document read before: Back has nowhere to go.
+        ReaderNoteHistory.lastReaderTaskId?.let(ReaderNoteHistory::readerClosed)
         ActivityScenario.launch<AgentNoteActivity>(AgentNoteActivity.intent(context, noteId)).use { scenario ->
             awaitCondition("the note is shown") {
                 var ready = false
@@ -268,9 +321,20 @@ class AgentNoteActivityInstrumentedTest {
                 assertTrue("Number is enabled", number.isEnabled)
                 number.performClick()
                 assertEquals(AnnotationCanvasView.Mode.NUMBER, canvas.mode)
-                // The comment field sits in the tools next to undo/redo; the title bar has no menu items.
+                // The comment field sits in the tools next to undo/redo.
                 assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.agentNoteCommentField).visibility)
-                assertEquals(0, activity.findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.agentNoteToolbar).menu.size())
+                // The bar keeps one shape: the notes pager, then Back and Forward (dimmed: no reader tab
+                // showed this note and no document was read before), and Agent notes in the menu.
+                val menu = activity.findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.agentNoteToolbar).menu
+                val titles = (0 until menu.size()).map { menu.getItem(it) }
+                listOf(activity.getString(R.string.nav_back), activity.getString(R.string.nav_forward)).forEach { arrow ->
+                    val item = titles.single { it.title == arrow }
+                    assertTrue("$arrow is in the bar", item.isVisible)
+                    assertFalse("$arrow is dimmed", item.isEnabled)
+                }
+                assertTrue(titles.any { it.title == activity.getString(R.string.agent_notes) })
+                assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.agentNotePrevious).visibility)
+                assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.agentNoteNext).visibility)
                 // Android 16 draws edge to edge whatever the theme says: the title bar starts below the status bar.
                 val toolbar = activity.findViewById<View>(R.id.agentNoteToolbar)
                 val barsTop = androidx.core.view.ViewCompat.getRootWindowInsets(toolbar)!!.getInsets(

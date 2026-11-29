@@ -7,8 +7,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.gitlab.mudlej.MjPdfReader.data.sync.SyncOperationRecord
 import com.gitlab.mudlej.MjPdfReader.data.sync.SyncOperationStore
-import com.gitlab.mudlej.MjPdfReader.data.sync.SyncRunPhase
-import com.gitlab.mudlej.MjPdfReader.data.sync.isPendingSyncOperationStatus
+import com.gitlab.mudlej.MjPdfReader.data.sync.isWorkingSyncOperation
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -46,9 +45,7 @@ internal object PendingMarkerRemovalRetry {
      * A pending Sync is running, or about to resume, unless it waits for a network or the user;
      * the same rule decides when Sync keeps its foreground protection.
      */
-    internal fun syncActive(operations: List<SyncOperationRecord>): Boolean = operations.any {
-        isPendingSyncOperationStatus(it.status) && it.phase !in setOf(SyncRunPhase.WAITING_NETWORK, SyncRunPhase.WAITING_USER)
-    }
+    internal fun syncActive(operations: List<SyncOperationRecord>): Boolean = operations.any(::isWorkingSyncOperation)
 
     private const val TAG = "ThoughtsReview"
 }

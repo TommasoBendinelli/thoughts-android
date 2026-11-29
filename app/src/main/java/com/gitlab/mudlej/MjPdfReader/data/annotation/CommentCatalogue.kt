@@ -373,6 +373,7 @@ class CommentCatalogue(
                 listOf(
                     stringValue(record, KEY_CONTENTS),
                     stringValue(record, KEY_AUTHOR),
+                    sharedAuthorUsername(record),
                     stringValue(record, "selected_text"),
                     stringValue(record, "tex_file"),
                     stringValue(record, "source_context"),
@@ -398,7 +399,7 @@ class CommentCatalogue(
             parentId = stringValue(record, KEY_IN_REPLY_TO),
             contents = stringValue(record, KEY_CONTENTS),
             selectedText = stringValue(record, "selected_text"),
-            author = stringValue(record, KEY_AUTHOR),
+            author = sharedAuthorUsername(record).ifEmpty { stringValue(record, KEY_AUTHOR) },
             sourceFile = stringValue(record, "tex_file"),
             sourceLine = intValue(record, "tex_line"),
             sourceContext = stringValue(record, "source_context"),

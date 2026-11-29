@@ -72,27 +72,6 @@
             android:textAppearance="?attr/textAppearanceBodyLarge"
             android:textColor="?attr/colorOnSurface" />
     </LinearLayout>
-
-    <com.google.android.material.materialswitch.MaterialSwitch
-        android:id="@+id/pageToolsSwitch"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:minHeight="52dp"
-        android:paddingStart="68dp"
-        android:paddingEnd="24dp"
-        android:text="@string/agent_notes_page_tools"
-        android:textAppearance="?attr/textAppearanceBodyLarge" />
-
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="68dp"
-        android:paddingEnd="24dp"
-        android:paddingBottom="8dp"
-        android:text="@string/agent_notes_page_tools_detail"
-        android:textAppearance="?attr/textAppearanceBodyMedium"
-        android:textColor="?attr/colorOnSurfaceVariant" />
-
     <LinearLayout
         android:id="@+id/agentNotesRow"
         android:layout_width="match_parent"

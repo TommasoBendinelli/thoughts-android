@@ -54,18 +54,24 @@ internal data class ReviewSkipDialogOptions(
     val onApply: (ReviewInterval, ReviewSkipScope, Boolean) -> Unit,
 )
 
+/**
+ * [maxInterval]: the longest interval offered (a project card comes back within a week): longer
+ * choices cannot be applied, Months is not offered and the calendar stops there.
+ */
 internal fun createReviewIntervalDialog(
     context: Context,
     initial: ReviewInterval,
     skipOptions: ReviewSkipDialogOptions? = null,
+    maxInterval: java.time.Duration? = null,
     onApply: (ReviewInterval) -> Unit,
-): AlertDialog = createReviewIntervalEditorDialog(context, initial, skipOptions = skipOptions, onApply = onApply) as AlertDialog
+): AlertDialog = createReviewIntervalEditorDialog(context, initial, skipOptions = skipOptions, maxInterval = maxInterval, onApply = onApply) as AlertDialog
 
 internal fun createReviewIntervalEditorDialog(
     context: Context,
     initial: ReviewInterval,
     skipOptions: ReviewSkipDialogOptions? = null,
     timingOptions: ReviewTimingDialogOptions? = null,
+    maxInterval: java.time.Duration? = null,
     onApply: (ReviewInterval) -> Unit,
 ): Dialog {
     val binding = DialogReviewIntervalBinding.inflate(LayoutInflater.from(context))
@@ -131,15 +137,22 @@ internal fun createReviewIntervalEditorDialog(
         else -> ReviewSkipScope.DOCUMENT
     }
     val zone = ZoneId.systemDefault()
-    val selectableUnits = ReviewIntervalUnit.entries.toList()
-    val pickerInitial = if (initial.unit in selectableUnits) initial
-        else ReviewInterval(amount = BigDecimal.ONE, unit = ReviewIntervalUnit.DAYS, date = initial.date)
+    fun tooLong(interval: ReviewInterval, now: Instant = Instant.now()): Boolean = maxInterval != null &&
+        runCatching { interval.dueAt(now, zone).isAfter(now.plus(maxInterval)) }.getOrDefault(false)
+    val selectableUnits = ReviewIntervalUnit.entries.filter { maxInterval == null || it != ReviewIntervalUnit.MONTHS }
+    val pickerInitial = when {
+        // A longer interval recorded earlier opens as the longest one offered.
+        tooLong(initial) -> ReviewInterval(amount = BigDecimal.ONE, unit = ReviewIntervalUnit.WEEKS)
+        initial.unit in selectableUnits -> initial
+        else -> ReviewInterval(amount = BigDecimal.ONE, unit = ReviewIntervalUnit.DAYS, date = initial.date)
+    }
     var selectedDate = pickerInitial.date
     var selectedUnit = pickerInitial.unit
     binding.amount.keyListener = DigitsKeyListener.getInstance("0123456789.,")
     binding.amount.setRawInputType(android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL)
     binding.amount.setText(pickerInitial.amountText())
     val units = context.resources.getStringArray(R.array.review_interval_units)
+        .filterIndexed { index, _ -> ReviewIntervalUnit.entries[index] in selectableUnits }.toTypedArray()
     binding.unit.setAdapter(ArrayAdapter(context, android.R.layout.simple_dropdown_item_1line, units))
     binding.unit.setText(units[selectableUnits.indexOf(selectedUnit)], false)
     val dialog: Dialog = if (timingOptions == null)
@@ -158,7 +171,10 @@ internal fun createReviewIntervalEditorDialog(
         val choice = selection()
         val due = runCatching { choice?.dueAt(now, zone) }.getOrNull()
         val never = binding.reviewNever.isChecked
-        binding.due.text = if (never) context.getString(R.string.review_action_never) else if (due == null) context.getString(
+        val beyond = !never && choice != null && due != null && tooLong(choice, now)
+        binding.due.text = if (beyond) context.getString(R.string.review_interval_project_max,
+            now.plus(maxInterval).atZone(zone).format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.getDefault())))
+        else if (never) context.getString(R.string.review_action_never) else if (due == null) context.getString(
             if (selectedDate != null) R.string.review_interval_future_date else R.string.review_interval_invalid,
         ) else context.getString(if (skipOptions == null) R.string.review_interval_due else R.string.review_skip_until, due.atZone(zone).format(
             DateTimeFormatter.ofPattern(
@@ -166,7 +182,7 @@ internal fun createReviewIntervalEditorDialog(
                 Locale.getDefault(),
             ),
         ))
-        binding.apply.isEnabled = (never || due != null) && (timingOptions == null || selectedTags.isNotEmpty())
+        binding.apply.isEnabled = (never || (due != null && !beyond)) && (timingOptions == null || selectedTags.isNotEmpty())
         if (skipOptions != null) binding.apply.setText(
             if (selectedScope() == ReviewSkipScope.CARD) R.string.review_skip_card else R.string.review_skip_cards,
         )
@@ -234,6 +250,7 @@ internal fun createReviewIntervalEditorDialog(
             refresh()
         }, date.year, date.monthValue - 1, date.dayOfMonth).apply {
             datePicker.minDate = tomorrow.atStartOfDay(zone).toInstant().toEpochMilli()
+            maxInterval?.let { datePicker.maxDate = Instant.now().plus(it).toEpochMilli() }
             show()
         }
     }
@@ -255,7 +272,7 @@ internal fun createReviewIntervalEditorDialog(
     binding.apply.setOnClickListener {
         val choice = if (binding.reviewNever.isChecked) null else {
             val interval = selection() ?: return@setOnClickListener
-            if (runCatching { interval.dueAt(Instant.now(), zone) }.isFailure) { refresh(); return@setOnClickListener }
+            if (runCatching { interval.dueAt(Instant.now(), zone) }.isFailure || tooLong(interval)) { refresh(); return@setOnClickListener }
             interval
         }
         hideKeyboard()

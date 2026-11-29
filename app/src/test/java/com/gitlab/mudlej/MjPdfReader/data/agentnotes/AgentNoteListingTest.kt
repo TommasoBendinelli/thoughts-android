@@ -98,6 +98,38 @@ class AgentNoteListingTest {
             mergeAgentNotes(listOf(note("a", 1)), listOf(note("a", 1).copy(deleted = true)), emptyMap(), AgentNoteFilter()).map { it.note.noteId })
     }
 
+    /** Pages of Copy for agent's text (the Mac's Send to Agent, Ask Agent) are for the agent: never listed or stepped onto. */
+    @Test fun copyForAgentPagesAreNeitherListedNorSteppedOnto() {
+        val copy = JsonObject().apply { addProperty("kind", AgentNote.PHONE_PAGE); addProperty("copy_for_agent", true); addProperty("device", "mac") }
+        val studyPage = JsonObject().apply { addProperty("kind", AgentNote.PHONE_PAGE) }
+        val cached = listOf(note("a", 1), note("copy", 2).copy(origin = copy), note("page", 3).copy(origin = studyPage), note("b", 4))
+        assertTrue(cached[1].isCopyForAgentPage)
+        assertFalse(cached[2].isCopyForAgentPage)
+        assertFalse(cached[0].isCopyForAgentPage)
+        assertEquals(listOf("b", "page", "a"), mergeAgentNotes(cached, null, emptyMap(), AgentNoteFilter()).map { it.note.noteId })
+        assertEquals(listOf("b", "page", "a"), mergeAgentNotes(emptyList(), cached, emptyMap(), AgentNoteFilter(), serverComplete = true).map { it.note.noteId })
+        assertEquals(listOf("a", "page", "b"), arrowNotes(cached, cached[0]).map { it.noteId })
+        // Opened on purpose (a link), it is shown in its place.
+        assertEquals(listOf("a", "copy", "page", "b"), arrowNotes(cached, cached[1]).map { it.noteId })
+    }
+
+    /** agent-notes.md "Mark notes": a reading overlay mark's note is opened from its mark, never listed. */
+    @Test fun markNotesAreNeitherListedNorSteppedOnto() {
+        val mark = JsonObject().apply { addProperty("kind", AgentNote.OVERLAY_MARK); addProperty("conversation_id", "conv-1") }
+        val cached = listOf(note("a", 1), note("m", 2).copy(origin = mark), note("b", 3))
+        assertTrue(cached[1].isOverlayMark)
+        assertFalse(cached[0].isOverlayMark)
+        assertEquals(listOf("b", "a"), mergeAgentNotes(cached, null, emptyMap(), AgentNoteFilter()).map { it.note.noteId })
+        assertEquals(listOf("b", "a"), mergeAgentNotes(cached, null, emptyMap(), AgentNoteFilter(documentId = "doc-1")).map { it.note.noteId })
+        // Not from a server that lists one either, even with a reply waiting.
+        val replies = mapOf("m" to listOf(local("r", "m", sent = false)))
+        assertEquals(listOf("b", "a"), mergeAgentNotes(cached, listOf(note("a", 1), note("m", 2).copy(origin = mark), note("b", 3)), replies,
+            AgentNoteFilter(), serverComplete = true).map { it.note.noteId })
+        // The arrows skip it, unless it is the note on screen.
+        assertEquals(listOf("a", "b"), arrowNotes(cached, cached[0]).map { it.noteId })
+        assertEquals(listOf("a", "m", "b"), arrowNotes(cached, cached[1]).map { it.noteId })
+    }
+
     @Test fun sampleSizeKeepsDecodedImagesUnderTheLimit() {
         assertEquals(1, agentNoteSampleSize(1200, 8192, 12_000_000))
         assertEquals(2, agentNoteSampleSize(8192, 4883, 12_000_000))

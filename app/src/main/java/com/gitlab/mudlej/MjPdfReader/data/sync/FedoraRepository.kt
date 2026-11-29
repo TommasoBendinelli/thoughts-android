@@ -1173,6 +1173,39 @@ class FedoraRepository(
 
     /** Explicit export is independent of the Sync queue and captures one immutable revision. */
     /** [documentIds] limits the export to those documents (kept in project order); null exports all. */
+    /**
+     * One JSON request to the server, for sharing a Project (thoughts-server protocol/project-links.md 14):
+     * the HTTP status and the answer (an empty object when it has no JSON). Throws when the server cannot
+     * be reached or Sync is not configured.
+     */
+    internal suspend fun serverJson(method: String, path: String, body: JsonObject? = null): Pair<Int, JsonObject> =
+        withContext(Dispatchers.IO) {
+            val config = requireNotNull(secretStore.config()) { "Configure Sync to share projects" }
+            val connection = connectionFactory(java.net.URI.create(config.baseUrl.trimEnd('/') + path).toURL())
+                as java.net.HttpURLConnection
+            try {
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 120_000
+                connection.requestMethod = method
+                connection.setRequestProperty("Authorization", "Bearer ${config.token}")
+                connection.setRequestProperty("Accept", "application/json")
+                if (body != null) {
+                    connection.doOutput = true
+                    connection.setRequestProperty("Content-Type", "application/json")
+                    connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                }
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+                if (bytes.size > 4 * 1024 * 1024) throw java.io.IOException("The server's answer is too large")
+                val answer = runCatching { com.google.gson.JsonParser.parseString(bytes.toString(Charsets.UTF_8)).asJsonObject }
+                    .getOrDefault(JsonObject())
+                status to answer
+            } finally {
+                connection.disconnect()
+            }
+        }
+
     suspend fun exportProjectPdf(
         project: JsonObject,
         documentIds: List<String>? = null,
@@ -1460,6 +1493,33 @@ class FedoraRepository(
     fun serverStorageUsage(): ServerStorageUsage? {
         val config = requireNotNull(secretStore.config()) { "The Thoughts server is not configured" }
         return syncClient(config).ready().storage
+    }
+
+    /**
+     * A feedback picture made on another device, from Fedora (`GET /v1/objects/{sha256}`), kept on this
+     * phone by its SHA-256 (document-feedback.md §12); at once when it is here already. Off the main thread.
+     */
+    internal fun downloadFeedbackPicture(sha256: String): File {
+        val pictures = com.gitlab.mudlej.MjPdfReader.data.review.FeedbackPictures
+        pictures.file(sha256)?.let { return it }
+        val config = requireNotNull(secretStore.config()) { "Sync is not set up on this phone" }
+        return pictures.receive(sha256) { destination ->
+            destination.outputStream().use { output ->
+                val limited = object : java.io.OutputStream() {
+                    var count = 0L
+                    override fun write(value: Int) {
+                        check(++count <= pictures.MAX_BYTES) { "The picture is too large" }
+                        output.write(value)
+                    }
+                    override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                        count += length
+                        check(count <= pictures.MAX_BYTES) { "The picture is too large" }
+                        output.write(bytes, offset, length)
+                    }
+                }
+                syncClient(config).downloadObject(sha256, limited)
+            }
+        }
     }
 
     internal fun downloadNoteAttachment(item: com.gitlab.mudlej.MjPdfReader.data.annotation.NoteAttachment): File {
@@ -1881,8 +1941,12 @@ class FedoraRepository(
         )
     }
 
-    /** Queues local document feedback writes (latest revision of each) and retires older unsent ones. */
-    private suspend fun captureDocumentFeedback(capabilities: Collection<String>, targeted: Boolean) {
+    /**
+     * Queues local document feedback writes (latest revision of each) and retires older unsent ones.
+     * The pictures a write names are sent first (`POST /v1/objects`), so the server never gets a record
+     * whose picture it lacks (document-feedback.md §12); a write whose picture could not go waits.
+     */
+    private suspend fun captureDocumentFeedback(client: SyncClient, capabilities: Collection<String>, targeted: Boolean) {
         val feedback = com.gitlab.mudlej.MjPdfReader.data.review.DocumentFeedback
         val plan = documentFeedbackOutboxPlan(
             capabilities, targeted, feedback.pendingUploads(), dao.undeliveredByEntityType(feedback.ENTITY_TYPE),
@@ -1891,7 +1955,13 @@ class FedoraRepository(
             dao.reconcileDeletion(it, ThoughtsOutboxEntity.STATE_SUPERSEDED, null, "replaced_by_newer_feedback",
                 "A later edit of this feedback replaces this one.", System.currentTimeMillis())
         }
-        enqueue(plan.uploads.map { upload ->
+        val ready = withContext(Dispatchers.IO) {
+            withFeedbackPicturesUploaded(plan.uploads, SyncClientFeedbackPictureServer(client),
+                com.gitlab.mudlej.MjPdfReader.data.review.FeedbackPictures::file) { upload, error ->
+                Log.w("ThoughtsDocumentFeedback", "Feedback ${upload.entityId} waits: its pictures could not be sent", error)
+            }
+        }
+        enqueue(ready.map { upload ->
             PendingMutation(
                 operationId = upload.operationId,
                 entityType = feedback.ENTITY_TYPE,
@@ -1910,6 +1980,40 @@ class FedoraRepository(
         val states = feedback.pendingUploads().associate { it.operationId to dao.operation(it.operationId)?.deliveryState }
         feedback.installServer(
             dao.documentFeedbackProjections().mapNotNull { runCatching { JsonParser.parseString(it.payloadJson).asJsonObject }.getOrNull() },
+            accepted = states.filterValues { it == ThoughtsOutboxEntity.STATE_ACCEPTED }.keys,
+            superseded = states.filterValues { it == ThoughtsOutboxEntity.STATE_SUPERSEDED }.keys,
+        )
+    }
+
+    /** Queues the user's Delete Mark / Delete Overlay revisions (latest of each overlay) and retires older unsent ones. */
+    private suspend fun captureReadingOverlays(capabilities: Collection<String>, targeted: Boolean) {
+        val overlays = com.gitlab.mudlej.MjPdfReader.data.review.ReadingOverlays
+        val plan = readingOverlaysOutboxPlan(
+            capabilities, targeted, overlays.pendingUploads(), dao.undeliveredByEntityType(overlays.ENTITY_TYPE),
+        )
+        plan.superseded.forEach {
+            dao.reconcileDeletion(it, ThoughtsOutboxEntity.STATE_SUPERSEDED, null, "replaced_by_newer_reading_overlay",
+                "A later edit of this reading overlay replaces this one.", System.currentTimeMillis())
+        }
+        enqueue(plan.uploads.map { upload ->
+            PendingMutation(
+                operationId = upload.operationId,
+                entityType = overlays.ENTITY_TYPE,
+                entityId = upload.entityId,
+                collection = overlays.COLLECTION,
+                baseRevision = upload.baseRevision,
+                clientTimestamp = upload.clientTimestamp,
+                payload = upload.payload,
+            )
+        })
+    }
+
+    /** Installs the server's reading overlays, settling local deletions the server has accepted or overtaken. */
+    private suspend fun installReadingOverlays() {
+        val overlays = com.gitlab.mudlej.MjPdfReader.data.review.ReadingOverlays
+        val states = overlays.pendingUploads().associate { it.operationId to dao.operation(it.operationId)?.deliveryState }
+        overlays.installServer(
+            dao.readingOverlayProjections().mapNotNull { runCatching { JsonParser.parseString(it.payloadJson).asJsonObject }.getOrNull() },
             accepted = states.filterValues { it == ThoughtsOutboxEntity.STATE_ACCEPTED }.keys,
             superseded = states.filterValues { it == ThoughtsOutboxEntity.STATE_SUPERSEDED }.keys,
         )
@@ -4072,7 +4176,8 @@ class FedoraRepository(
         captureReviewTagGroups(capabilities, targeted = targetPdfFilename != null)
         capturePdfLinkOverrides(capabilities, targeted = targetPdfFilename != null)
         captureReviewCardFeedback(capabilities, targeted = targetPdfFilename != null)
-        captureDocumentFeedback(capabilities, targeted = targetPdfFilename != null)
+        captureDocumentFeedback(client, capabilities, targeted = targetPdfFilename != null)
+        captureReadingOverlays(capabilities, targeted = targetPdfFilename != null)
         captureAgentConversations(capabilities, targeted = targetPdfFilename != null)
         reviewSourceReplacementSupported = REVIEW_SOURCE_REPLACEMENT_CAPABILITY in capabilities
         secretStore.config()?.let {
@@ -4168,8 +4273,9 @@ class FedoraRepository(
                 .flatMap { segment -> segment.inputs.map { it.sourceFile } + listOfNotNull(segment.primarySourceFile) }
                 .toSet()
         } else emptySet()
-        // Document feedback belongs to the target PDF's permanent document id (anchor.pdf.document_id).
-        val targetDocumentId = if (entities.any { it.entityType == "document_feedback" }) {
+        // Document feedback belongs to the target PDF's permanent document id (anchor.pdf.document_id),
+        // a reading overlay to it too (document.document_id).
+        val targetDocumentId = if (entities.any { it.entityType == "document_feedback" || it.entityType == "reading_overlay" }) {
             DocumentIdentityStore().byFilename(targetPdfFilename)?.get("document_id")
                 ?.takeIf { it.isJsonPrimitive }?.asString
         } else null
@@ -4201,6 +4307,7 @@ class FedoraRepository(
                 "review_card" -> entity.entityId in targetCardIds
                 "review_event", "review_card_feedback" -> entity.payload.safeString("card_id") in targetCardIds
                 "document_feedback" -> documentFeedbackBelongsTo(entity.payload, targetDocumentId)
+                "reading_overlay" -> readingOverlayBelongsTo(entity.payload, targetDocumentId)
                 "proposal_event" -> entity.payload.getAsJsonObject("snapshot")?.safeString("source_file") in proposalSourceFiles
                 "review_exclusion" -> entity.payload.safeString("pdf_stem") == stem
                 else -> false
@@ -4440,11 +4547,28 @@ class FedoraRepository(
                 )
             } else {
                 dao.markAccepted(operation.operationId, accepted.serverSequence, attemptedAt)
+                adoptAcceptedReviewSource(operation)
             }
             ReviewStore(appContext).acknowledge(operation)
             cleanupAcknowledgedReviewPayload(operation)
         }
         ordinaryRows.forEach { recordLogicalUpload(it.toOperationInput()) }
+    }
+
+    /**
+     * A review card or event the server applied with a source change (a card's markers, or its passage,
+     * removed or placed on this phone): that change's result becomes the file's base here, so the server's
+     * later changes to the file install instead of asking for a merge (28 Nov 2026).
+     */
+    private fun adoptAcceptedReviewSource(operation: ThoughtsOutboxEntity) {
+        if (operation.entityType !in setOf("review_card", "review_event")) return
+        val change = runCatching {
+            JsonParser.parseString(operation.payloadJson).asJsonObject.getAsJsonObject("source_change")
+        }.getOrNull() ?: return
+        val path = change.safeString("path") ?: return
+        val after = change.safeString("after_sha256") ?: return
+        runCatching { OfflineSourceBundleStore(appContext).adoptAcceptedReviewChange(path, after, reviewSourceObjects()) }
+            .onFailure { Log.w(SYNC_LOG_TAG_REVIEW_FOLLOW_UP, "review source base not moved: ${it.javaClass.simpleName}") }
     }
 
     private fun ThoughtsOutboxEntity.toOperationInput(): OperationInput = OperationInput(
@@ -4499,6 +4623,7 @@ class FedoraRepository(
                 dao.putState(current.copy(serverCursor = page.nextCursor))
             }
             reconciledLocalOperations.forEach { operation ->
+                adoptAcceptedReviewSource(operation)
                 ReviewStore(appContext).acknowledge(operation)
                 cleanupAcknowledgedReviewPayload(operation)
             }
@@ -5819,6 +5944,8 @@ class FedoraRepository(
             .onFailure { Log.w("ThoughtsCardFeedback", "Could not install review card feedback", it) }
         runCatching { installDocumentFeedback() }
             .onFailure { Log.w("ThoughtsDocumentFeedback", "Could not install document feedback", it) }
+        runCatching { installReadingOverlays() }
+            .onFailure { Log.w("ThoughtsReadingOverlays", "Could not install reading overlays", it) }
         runCatching { installAgentConversations() }
             .onFailure { Log.w("ThoughtsAgentConversations", "Could not settle agent conversation removals", it) }
     }

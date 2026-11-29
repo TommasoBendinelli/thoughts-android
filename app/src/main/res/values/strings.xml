@@ -229,7 +229,7 @@
     <string name="sync">Sync</string>
     <string name="fedora_update_complete">Updated from the server</string>
     <string name="fedora_update_retrying">The server is unavailable; the update will retry automatically</string>
-    <string name="fedora_update_not_configured">Configure your Thoughts server first</string>
+    <string name="fedora_update_not_configured">Sign in to your Thoughts server first</string>
     <string name="pick_file">Pick File</string>
     <string name="toast_pick_file_error">Unable to pick file! Check your file manager on your phone.</string>
     <string name="toast_http_code_error">Remote server responded with an error.</string>
@@ -1105,9 +1105,9 @@
     <string name="home_rebuild_queued">PDF rebuild queued on this phone.</string>
     <string name="home_rebuild_already_queued">That rebuild is already queued.</string>
     <string name="home_rebuild_queue_failed">Couldn’t write the rebuild request.</string>
-    <string name="home_rebuild_server_not_configured">PDF build request saved on this phone. Configure your Thoughts server to send it.</string>
+    <string name="home_rebuild_server_not_configured">PDF build request saved on this phone. Sign in to your Thoughts server to send it.</string>
     <string name="home_rebuild_sync_start_failed">The PDF build request is safely queued, but Android couldn’t start the update from the server.</string>
-    <string name="home_sync_server_not_configured">Configure your Thoughts server before updating.</string>
+    <string name="home_sync_server_not_configured">Sign in to your Thoughts server before updating.</string>
     <string name="home_sync_start_failed">Android couldn’t start the update from the server.</string>
     <string name="home_sync_already_queued">A sync is already queued or running.</string>
     <plurals name="home_sync_elapsed_seconds">
@@ -1149,7 +1149,7 @@
     <string name="reader_toolbar_last_sync_failed">Sync failed %1$s</string>
     <string name="source_selection_start_handle" translatable="false">Selection start handle</string>
     <string name="source_selection_end_handle" translatable="false">Selection end handle</string>
-    <string name="home_configure_server">Configure</string>
+    <string name="home_configure_server">Sign In</string>
     <string name="home_rebuild_pdf_succeeded">%1$s rebuilt. Syncing the verified PDF from the server.</string>
     <string name="home_rebuild_failed">Rebuild failed: %1$s</string>
     <string name="home_render_status_title">Sync</string>
@@ -1745,7 +1745,7 @@
     <string name="comment_author_hint">Your name</string>
     <string name="comment_author_message">Written into the comments, replies and notes you create on this phone. Leave blank for the default.</string>
     <string name="thoughts_server_title">Thoughts server</string>
-    <string name="thoughts_server_not_configured">Not configured · server updates are unavailable</string>
+    <string name="thoughts_server_not_configured">Not signed in · server updates are unavailable</string>
     <string name="thoughts_server_dialog_message">Enter your Thoughts server’s HTTPS address and this phone’s device token (created on the server with <i>thoughts-admin create-device</i>). The token is encrypted with Android Keystore and the server is the sole Thoughts document transport.</string>
     <string name="thoughts_server_url_hint">Server URL</string>
     <string name="thoughts_server_token_hint">Device token</string>
@@ -1843,7 +1843,6 @@
     <string name="close_document_tabs_left">Close tabs to the left</string>
     <string name="close_document_tabs_right">Close tabs to the right</string>
     <string name="copy_document_tab_name">Copy document name</string>
-    <string name="copy_document_tab_project_name">Copy project name</string>
     <string name="copy_document_for_agent">Copy for agent</string>
     <string name="agent_prompt_study_mode">Study session prompt</string>
     <string name="settings_agent_prompts">Agent notes and prompts</string>
@@ -1963,6 +1962,13 @@
     <string name="agent_notes_with_new" translatable="false">%1$s, new agent notes</string>
     <string name="agent_note_new_prefix" translatable="false">New: %1$s</string>
     <string name="agent_note" translatable="false">Agent note</string>
+    <string name="reader_agent_notes_this_page" translatable="false">This page</string>
+    <string name="reader_agent_notes_this_document" translatable="false">This document</string>
+    <string name="reader_agent_notes_empty" translatable="false">No agent notes about this PDF yet. When an agent sends a note attached to this document or linking to it, it shows here.</string>
+    <string name="reader_agent_notes_back" translatable="false">Back to the list</string>
+    <string name="reader_agent_notes_open_full" translatable="false">Open full screen</string>
+    <string name="reader_agent_notes_open_full_hint" translatable="false">Open full screen, to draw and reply</string>
+    <string name="reader_agent_note_canvas_description" translatable="false">Note picture. Scroll with one finger, zoom with two; tap a link to follow it.</string>
     <string name="agent_note_notification_title" translatable="false">Agent note: %1$s</string>
     <string name="agent_notes_listening_channel" translatable="false">Listening for agent notes</string>
     <string name="agent_notes_listening" translatable="false">Listening for agent notes</string>
@@ -1977,6 +1983,58 @@
     <string name="agent_notes_study_mode_missing_notifications" translatable="false">Notifications are off, so notes arrive silently when Thoughts is not on screen</string>
     <string name="agent_notes_study_mode_prompt_copied" translatable="false">The prompt is on the clipboard. Paste it into a new Claude session on the computer where your glasses captures arrive: in the Claude app, Code, then that computer, then a new session. You do not need a new session to reply to a note: replies and glasses captures already reach an agent.</string>
     <string name="agent_notes_study_mode_copy_again" translatable="false">Copy again</string>
+    <string name="agent_notes_start_session_explanation" translatable="false">Start asks Thoughts on your computer to open the session with the agent you chose, signed in with your own subscription; a note tells you when it runs. Copy prompt puts the prompt on the clipboard instead, to paste into a session yourself. You do not need a new session to reply to a note: replies and glasses captures already reach an agent.</string>
+    <string name="agent_notes_session_agent_chip" translatable="false">Agent: %1$s</string>
+    <string name="agent_notes_session_agent_title" translatable="false">Which agent starts the session</string>
+    <string name="agent_notes_session_agent_claude" translatable="false">Claude Code</string>
+    <string name="agent_notes_session_agent_codex" translatable="false">Codex</string>
+    <string name="agent_notes_start_session" translatable="false">Start</string>
+    <string name="agent_notes_copy_prompt" translatable="false">Copy prompt</string>
+    <string name="agent_notes_start_session_sent" translatable="false">Starting a study session on your computer. A note tells you when it runs.</string>
+    <string name="agent_notes_start_session_failed" translatable="false">Could not reach the server, so nothing was started. The prompt is on the clipboard: paste it into a new Claude session.</string>
+    <string name="agent_notes_start_session_page_title" translatable="false">Start a study session</string>
+    <!-- Sessions on the Thoughts server (thoughts-server protocol/server-agents.md, capability server_agents_v1). -->
+    <string name="agent_notes_session_where_chip" translatable="false">Where: %1$s</string>
+    <string name="agent_notes_session_where_title" translatable="false">Where the session runs</string>
+    <string name="agent_notes_session_where_computer" translatable="false">My computer</string>
+    <string name="agent_notes_session_where_computer_detail" translatable="false">Claude Code or Codex in Thoughts on your computer, with your own subscription</string>
+    <string name="agent_notes_session_where_server" translatable="false">On the server</string>
+    <string name="agent_notes_session_where_server_detail" translatable="false">Claude on your Thoughts server, with your own Anthropic API key; you pay Anthropic for what it uses</string>
+    <string name="agent_notes_start_session_server_explanation" translatable="false">Start asks your Thoughts server to run the session with Claude and your own Anthropic API key; you pay Anthropic for what it uses, up to the caps in Settings › Server agent. A note tells you when it runs. Copy prompt puts the prompt on the clipboard instead.</string>
+    <string name="agent_notes_start_session_server_no_key" translatable="false">Add your Anthropic API key first: Start opens Settings › Server agent. Sessions on the server use your own key, and you pay Anthropic for what they use.</string>
+    <string name="agent_notes_start_session_server_sent" translatable="false">Starting a study session on the server. A note tells you when it runs.</string>
+    <string name="agent_notes_start_session_server_failed" translatable="false">Could not reach the Thoughts server, so nothing was started. Try again when you are online.</string>
+    <string name="agent_notes_start_session_add_key" translatable="false">Add your Anthropic API key, then start the session again.</string>
+    <string name="server_agent_title" translatable="false">Server agent</string>
+    <string name="server_agent_summary" translatable="false">Study sessions on your Thoughts server, with your own Anthropic API key</string>
+    <string name="server_agent_explanation" translatable="false">Study sessions you start “On the server” run on your Thoughts server with your own Anthropic API key; you pay Anthropic for what they use.</string>
+    <string name="server_agent_key_label" translatable="false">Anthropic API key</string>
+    <string name="server_agent_key_help" translatable="false">The key goes to the server once and is never shown again, only its last four characters. Make one in the Anthropic Console (console.anthropic.com, API keys).</string>
+    <string name="server_agent_key_hint" translatable="false">New API key</string>
+    <string name="server_agent_check_and_save" translatable="false">Check &amp; save</string>
+    <string name="server_agent_remove_key" translatable="false">Remove key</string>
+    <string name="server_agent_remove_title" translatable="false">Remove your API key?</string>
+    <string name="server_agent_remove_message" translatable="false">The server forgets the key, and the model and caps go back to the defaults. Sessions on the server cannot run until you add a key again.</string>
+    <string name="server_agent_key_empty" translatable="false">Paste your Anthropic API key first.</string>
+    <string name="server_agent_key_checking" translatable="false">Checking the key with Anthropic…</string>
+    <string name="server_agent_key_saved" translatable="false">Key saved</string>
+    <string name="server_agent_key_removed" translatable="false">Key removed</string>
+    <string name="server_agent_model_label" translatable="false">Model</string>
+    <string name="server_agent_model_help" translatable="false">A new model applies to sessions started after you save.</string>
+    <string name="server_agent_model_default" translatable="false">%1$s (default)</string>
+    <string name="server_agent_caps_label" translatable="false">Spending caps</string>
+    <string name="server_agent_caps_help" translatable="false">A session stops when it reaches its cap, and all sessions stop for the day (UTC) at the day cap. Defaults: %1$s per session, %2$s per day.</string>
+    <string name="server_agent_session_cap" translatable="false">Per session (USD)</string>
+    <string name="server_agent_day_cap" translatable="false">Per day (USD)</string>
+    <string name="server_agent_cap_invalid" translatable="false">From %1$s to %2$s</string>
+    <string name="server_agent_saving" translatable="false">Saving…</string>
+    <string name="server_agent_saved" translatable="false">Saved</string>
+    <string name="server_agent_spending_label" translatable="false">Spending</string>
+    <string name="server_agent_no_sessions" translatable="false">No sessions yet. Start one from Agent notes: Start a new study session, then Where: On the server.</string>
+    <string name="server_agent_sessions_failed" translatable="false">The latest sessions could not be loaded.</string>
+    <string name="server_agent_loading" translatable="false">Loading…</string>
+    <string name="server_agent_retry" translatable="false">Try again</string>
+    <string name="server_agent_unavailable" translatable="false">Study sessions are turned off on this Thoughts server.</string>
     <string name="agent_notes_study_mode_open_notification_settings" translatable="false">Notification settings</string>
     <!-- Push for agent notes (server capability push_fcm_v1). -->
     <string name="agent_notes_study_session" translatable="false">Study session</string>
@@ -2017,6 +2075,7 @@
     <string name="agent_note_eraser" translatable="false">Eraser</string>
     <string name="agent_note_number" translatable="false">Number</string>
     <string name="agent_note_send" translatable="false">Send</string>
+    <string name="open_in_agent_notes" translatable="false">Open in Agent Notes</string>
     <string name="agent_note_load_failed_offline" translatable="false">Could not download this note. Check the connection and open it again.</string>
     <string name="agent_note_load_failed" translatable="false">This note could not be opened.</string>
     <string name="agent_note_send_failed" translatable="false">Could not save the reply. Try again.</string>
@@ -2079,6 +2138,11 @@
     <string name="agent_note_message_expanded" translatable="false">Whole message shown</string>
     <string name="agent_note_send_with_picture" translatable="false">Send with picture</string>
     <string name="agent_note_taking_picture" translatable="false">Taking a picture with the glasses…</string>
+    <string name="agent_note_sent_with_picture" translatable="false">Sent to the agent with the glasses\' picture</string>
+    <string name="agent_note_queued_with_picture" translatable="false">Saved with the glasses\' picture; will send when online</string>
+    <string name="agent_note_sent_with_picture_status" translatable="false">%1$s · with picture</string>
+    <string name="agent_note_show_picture" translatable="false">Show</string>
+    <string name="agent_note_sent_picture_title" translatable="false">Picture sent with the reply</string>
     <string name="agent_note_sending" translatable="false">Sending…</string>
     <string name="agent_note_send_without_picture" translatable="false">Send without</string>
     <string name="agent_note_picture_not_set_up" translatable="false">Not sent: set the glasses camera address in Settings first</string>
@@ -2126,4 +2190,49 @@
     <string name="agent_note_answered" translatable="false">Answered</string>
     <string name="agent_note_not_answered" translatable="false">Not answered</string>
     <string name="agent_note_not_sent_yet" translatable="false">Not sent yet</string>
+    <!-- Reading overlays (thoughts-server protocol/reading-overlays.md §4). -->
+    <string name="reading_overlays_title" translatable="false">Overlay</string>
+    <string name="reading_overlays_title_shown" translatable="false">Overlay (%1$d)</string>
+    <string name="reading_overlays_markup" translatable="false">Reading overlays</string>
+    <string name="reading_overlays_empty" translatable="false">No reading overlays on this PDF yet. Copy a request above and paste it to an agent with the Thoughts tools (the Claude app, or an Agent Study session on the Mac): it marks here what to read, skim or skip, with its comments, and the overlay shows after the next Sync.</string>
+    <string name="reading_overlay_request_copy" translatable="false">Copy request</string>
+    <string name="reading_overlay_request_copied" translatable="false">Request copied. Paste it to an agent with the Thoughts tools.</string>
+    <string name="reading_overlay_request_unavailable" translatable="false">This PDF is not in the Library, so an agent cannot mark it.</string>
+    <string name="reading_overlay_request_kind_title" translatable="false">Base the overlay on</string>
+    <string name="reading_overlay_request_mental_model" translatable="false">From what I know</string>
+    <string name="reading_overlay_request_mental_model_hint" translatable="false">Read, skim or skip by what you already know: your Mental Model and review cards</string>
+    <string name="reading_overlay_request_document" translatable="false">From the document alone</string>
+    <string name="reading_overlay_request_document_hint" translatable="false">The paper\'s main ideas, supporting detail and what a first reading can skip, whatever you know</string>
+    <string name="reading_overlay_request_first_pass" translatable="false">Quick first pass</string>
+    <string name="reading_overlay_request_first_pass_hint" translatable="false">Only the few passages that give the gist, for about ten minutes</string>
+    <string name="reading_overlay_request_question" translatable="false">To answer a question</string>
+    <string name="reading_overlay_request_question_hint" translatable="false">The passages that answer a question you write into the request</string>
+    <string name="reading_overlays_not_here_yet" translatable="false">The overlay of this link is not on this phone yet. It shows here once Sync brings it.</string>
+    <string name="reading_overlays_not_in_version" translatable="false">Not in this version</string>
+    <string name="reading_overlays_not_in_version_hint" translatable="false">This passage was not found in the PDF on screen: it changed since the agent marked it.</string>
+    <string name="reading_overlays_loading" translatable="false">Finding the marks in this PDF…</string>
+    <string name="reading_overlay_more" translatable="false">More</string>
+    <string name="reading_overlay_shown" translatable="false">Shown on the page. Tap to hide this overlay on this phone.</string>
+    <string name="reading_overlay_hidden" translatable="false">Hidden. Tap to show this overlay on the page.</string>
+    <string name="reading_overlay_byline" translatable="false">%1$s · %2$s</string>
+    <string name="reading_overlay_open_conversation" translatable="false">Open Conversation</string>
+    <string name="reading_overlay_delete" translatable="false">Delete Overlay</string>
+    <string name="reading_overlay_deleted" translatable="false">Overlay deleted</string>
+    <string name="reading_overlay_delete_mark" translatable="false">Delete Mark</string>
+    <string name="reading_overlay_mark_deleted" translatable="false">Mark deleted</string>
+    <string name="reading_overlay_show_in_tab" translatable="false">Show in Overlay</string>
+    <string name="reading_overlay_ask" translatable="false">Ask About This</string>
+    <string name="reading_overlay_ask_with_comment" translatable="false">Ask about this passage (your comment below goes with it)</string>
+    <string name="reading_overlay_ask_plain" translatable="false">Ask about this passage</string>
+    <string name="reading_overlay_ask_unavailable" translatable="false">This mark is not on the PDF on screen, so its page cannot be sent.</string>
+    <string name="reading_overlay_mark_note_open" translatable="false">The agent\'s note: %1$s. Tap to open it.</string>
+    <string name="reading_overlay_mark_note_hint" translatable="false">Open the note to zoom, draw and reply</string>
+    <string name="reading_overlay_undo" translatable="false">Undo</string>
+    <string name="reading_overlay_write_failed" translatable="false">The overlay could not be changed: %1$s</string>
+    <string name="reading_overlay_kind_read" translatable="false">Read carefully</string>
+    <string name="reading_overlay_kind_skim" translatable="false">Skim</string>
+    <string name="reading_overlay_kind_skip" translatable="false">You can skip this</string>
+    <string name="reading_overlay_kind_note" translatable="false">Note</string>
+    <string name="reading_overlay_quote" translatable="false">“%1$s”</string>
+    <string name="reading_overlay_link_document_missing" translatable="false">The document of this overlay is not on this phone yet. Sync, then open the link again.</string>
 </resources>

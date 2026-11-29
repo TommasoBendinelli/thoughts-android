@@ -93,6 +93,20 @@ class TodoListUiTest {
                         it == context.getString(R.string.todo_calendar_empty) || it.contains("–") || it.startsWith("All day")
                     } && context.getString(R.string.todo_open_calendar) in texts(card)
                 }
+                // The arrow folds the card to one line, Open calendar kept, until it is unfolded again.
+                scenario.onActivity {
+                    val card = page().findViewById<FrameLayout>(R.id.todoCalendarContainer).getChildAt(0) as TodayCalendarCard
+                    if (card.collapsed) card.setCollapsed(false)
+                    card.collapseButton.performClick()
+                    assertTrue(card.collapsed)
+                    assertTrue(context.getSharedPreferences(TodayEvents.PREFS, android.content.Context.MODE_PRIVATE).getBoolean("collapsed", false))
+                    val shown = visibleTexts(card).filter { it.isNotEmpty() }
+                    assertTrue(shown.toString(), shown.any { it.startsWith("Today") } && context.getString(R.string.todo_open_calendar) in shown)
+                    assertFalse(shown.toString(), shown.any { it == context.getString(R.string.todo_calendar_empty) || it.startsWith("All day") })
+                    card.collapseButton.performClick()
+                    assertFalse(card.collapsed)
+                    assertFalse(context.getSharedPreferences(TodayEvents.PREFS, android.content.Context.MODE_PRIVATE).getBoolean("collapsed", true))
+                }
             }
         } finally {
             preferences.setHomeTab(previousTab)
@@ -106,6 +120,13 @@ class TodoListUiTest {
                 })
             }
         }
+    }
+
+    private fun visibleTexts(view: View): List<String> = when {
+        view.visibility != View.VISIBLE -> emptyList()
+        view is TextView -> listOf(view.text.toString())
+        view is android.view.ViewGroup -> (0 until view.childCount).flatMap { visibleTexts(view.getChildAt(it)) }
+        else -> emptyList()
     }
 
     private fun texts(view: View): List<String> = when (view) {

@@ -46,7 +46,6 @@
                 android:gravity="top|start"
                 android:hint="@string/review_answer_note_hint"
                 android:inputType="textMultiLine|textCapSentences"
-                android:maxLength="500"
                 android:minLines="3" android:maxLines="6"
                 android:scrollbars="vertical" />
         </com.google.android.material.textfield.TextInputLayout>

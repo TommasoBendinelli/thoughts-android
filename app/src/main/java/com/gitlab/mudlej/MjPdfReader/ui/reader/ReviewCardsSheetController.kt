@@ -61,6 +61,8 @@ data class ReviewCardsSheetItem(
     val retired: Boolean = false,
     /** How often it was answered: Merge cards keeps the most reviewed card unless told otherwise. */
     val reviewCount: Int = 0,
+    /** A project card (review-card-kinds): its row shows a briefcase instead of the card icon. */
+    val projectCard: Boolean = false,
 )
 
 /** What Merge cards in the sheet came to. */
@@ -160,6 +162,9 @@ private class ReviewCardsSheetAdapter(
         val context = holder.row.root.context
         holder.row.reviewCardQuestion.text = item.question
         holder.row.reviewCardMetadata.text = item.metadata
+        holder.row.reviewCardKindIcon.setImageResource(if (item.projectCard) R.drawable.ic_review_card_project else R.drawable.ic_review_cards)
+        holder.row.reviewCardKindIcon.contentDescription = context.getString(
+            if (item.projectCard) R.string.review_card_kind_icon_project else R.string.review_card_kind_icon_knowledge)
         // A card that is not checkable ignores setChecked: clear the check first, then the mode.
         holder.row.root.isCheckable = true
         holder.row.root.isChecked = checked

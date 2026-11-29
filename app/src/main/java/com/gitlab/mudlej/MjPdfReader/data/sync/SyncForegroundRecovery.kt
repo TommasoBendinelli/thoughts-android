@@ -16,9 +16,7 @@ internal class SyncForegroundRecovery : Application.ActivityLifecycleCallbacks {
         Thread({
             val context = activity.applicationContext
             val pending = runCatching {
-                SyncOperationStore(context).pendingOperations().any {
-                    it.phase !in setOf(SyncRunPhase.WAITING_NETWORK, SyncRunPhase.WAITING_USER)
-                }
+                SyncOperationStore(context).pendingOperations().any(::isWorkingSyncOperation)
             }
                 .getOrDefault(false)
             if (!pending) return@Thread

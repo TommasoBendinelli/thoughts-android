@@ -45,6 +45,10 @@ enum class ConfigurableAction(
     USER_NOTES("user_notes", R.string.comments_title, R.drawable.ic_comment),
     REVIEW_CARDS("review_cards", R.string.review_cards_title, R.drawable.ic_review_cards),
     AGENT_EDITS("agent_edits", R.string.agent_edits_title, R.drawable.ic_agent_edits),
+    /** The Overlay tab: agents' reading overlays of the PDF (reading-overlays.md §4). */
+    READING_OVERLAYS("reading_overlays", R.string.reading_overlays_title, R.drawable.ic_reading_overlay),
+    /** The agent notes about the open PDF (the reader's Agent notes sheet). */
+    AGENT_NOTES("agent_notes", R.string.agent_notes, R.drawable.ic_agent_note_outline),
     USER_HIGHLIGHTS("user_highlights", R.string.user_highlights_title, R.drawable.ic_highlight),
     LINKS_IN_FILE("links_in_file", R.string.links_in_file, R.drawable.ic_links_in_file),
     PRINT("print", R.string.print_file, R.drawable.ic_print),
@@ -71,6 +75,7 @@ enum class ConfigurableAction(
             USER_NOTES,
             REVIEW_CARDS,
             AGENT_EDITS,
+            READING_OVERLAYS,
             USER_HIGHLIGHTS,
             ADD_SIGNATURE,
             LINKS_IN_FILE,
@@ -130,6 +135,7 @@ enum class ConfigurableAction(
             USER_NOTES,
             REVIEW_CARDS,
             AGENT_EDITS,
+            READING_OVERLAYS,
             USER_HIGHLIGHTS,
             ADD_SIGNATURE,
             LINKS_IN_FILE,

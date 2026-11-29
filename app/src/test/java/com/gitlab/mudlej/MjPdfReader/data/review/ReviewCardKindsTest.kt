@@ -167,4 +167,15 @@ class ReviewCardKindsTest {
         assertEquals(ReviewCardKind("project", ReviewKindSource.PROJECT, listOf("project-a")), project.kind(null, "d-1", "other.pdf"))
         assertEquals(ReviewCardKind("knowledge", ReviewKindSource.CARD, listOf("project-a")), project.kind("knowledge", "", "notes-a.pdf"))
     }
+
+    /** Add review card's "Project card" box: a kind of its own only when the box differs from the Projects' kind. */
+    @Test fun aNewCardRecordsAKindOnlyWhenTheBoxDiffersFromItsProjects() {
+        assertNull(reviewNewCardKindChoice(projectCard = true, followedKind = ReviewKinds.PROJECT))
+        assertNull(reviewNewCardKindChoice(projectCard = false, followedKind = ReviewKinds.KNOWLEDGE))
+        assertEquals(ReviewKinds.KNOWLEDGE, reviewNewCardKindChoice(projectCard = false, followedKind = ReviewKinds.PROJECT))
+        assertEquals(ReviewKinds.PROJECT, reviewNewCardKindChoice(projectCard = true, followedKind = ReviewKinds.KNOWLEDGE))
+        // The Projects' kind was never worked out: the box was not offered, so nothing is recorded.
+        assertNull(reviewNewCardKindChoice(projectCard = true, followedKind = null))
+        assertNull(reviewNewCardKindChoice(projectCard = false, followedKind = ReviewKinds.FOLLOW_PROJECT))
+    }
 }

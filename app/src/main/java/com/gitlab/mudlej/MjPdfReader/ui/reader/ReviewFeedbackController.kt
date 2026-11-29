@@ -243,6 +243,7 @@ internal class ReviewFeedbackController(
             ReviewFeedbackActions.Action.DISLIKE -> save(card) {
                 ReviewCardFeedback.create(card.id, Polarity.NEGATIVE, "", anchor(), originId(), version = versionOf(card))
             }
+            ReviewFeedbackActions.Action.FEEDBACK -> showEditor(card, null, exact, anchor, chooseFirst = true)
             ReviewFeedbackActions.Action.QUESTION, ReviewFeedbackActions.Action.COMMENT -> showEditor(card, null, exact, anchor)
         }
     }
@@ -289,6 +290,7 @@ internal class ReviewFeedbackController(
             HtmlReaderController.ReviewFeedbackAction.DISLIKE -> save(card) {
                 ReviewCardFeedback.create(card.id, Polarity.NEGATIVE, "", anchor(), originId(), version = versionOf(card))
             }
+            HtmlReaderController.ReviewFeedbackAction.FEEDBACK -> showEditor(card, null, quote, anchor, chooseFirst = true)
             HtmlReaderController.ReviewFeedbackAction.COMMENT -> showEditor(card, null, quote, anchor)
         }
     }
@@ -344,6 +346,8 @@ internal class ReviewFeedbackController(
         newAnchor: (suspend () -> ReviewCardFeedback.NewAnchor)?,
         /** The home card's question when [existing] was made on another card of the document. */
         sharedFrom: String? = null,
+        /** Feedback: neither Like nor Dislike is chosen yet; choosing one saves it, with or without text. */
+        chooseFirst: Boolean = false,
     ) {
         val editor = DialogReviewFeedbackBinding.inflate(activity.layoutInflater)
         editor.reviewFeedbackQuote.text = activity.getString(R.string.review_feedback_quote, quote.replace(Regex("\\s+"), " ").trim())
@@ -356,14 +360,20 @@ internal class ReviewFeedbackController(
             ContextCompat.getColorStateList(activity, R.color.review_feedback_positive_toggle_background)
         editor.reviewFeedbackDislike.backgroundTintList =
             ContextCompat.getColorStateList(activity, R.color.review_feedback_negative_toggle_background)
-        editor.reviewFeedbackPolarity.check(
-            if (existing?.polarity == Polarity.NEGATIVE) R.id.reviewFeedbackDislike else R.id.reviewFeedbackLike)
+        if (!chooseFirst || existing != null) {
+            editor.reviewFeedbackPolarity.check(
+                if (existing?.polarity == Polarity.NEGATIVE) R.id.reviewFeedbackDislike else R.id.reviewFeedbackLike)
+        }
         editor.reviewFeedbackComment.filters = arrayOf(InputFilter.LengthFilter(ReviewCardFeedback.MAX_COMMENT_LENGTH))
         editor.reviewFeedbackComment.setText(existing?.comment.orEmpty())
         val movable = existing?.let { record -> placements.firstOrNull { it.feedback.id == record.id } }?.takeIf(::canChangePassage)
         editor.reviewFeedbackChangePassage.visibility = if (movable != null) View.VISIBLE else View.GONE
         fun chosenPolarity() = if (editor.reviewFeedbackPolarity.checkedButtonId == R.id.reviewFeedbackDislike) Polarity.NEGATIVE
             else Polarity.POSITIVE
+        fun nothingChosen() = editor.reviewFeedbackPolarity.checkedButtonId == View.NO_ID
+        editor.reviewFeedbackPolarity.addOnButtonCheckedListener { _, _, isChecked ->
+            if (isChecked) editor.reviewFeedbackCommentLayout.error = null
+        }
         existing?.let {
             val createdText = formatTime(it.createdAt)
             val editedText = formatTime(it.updatedAt)
@@ -373,13 +383,26 @@ internal class ReviewFeedbackController(
             editor.reviewFeedbackDates.visibility = View.VISIBLE
         }
         editor.reviewFeedbackActions.visibility = if (existing != null) View.VISIBLE else View.GONE
-        val created = MaterialAlertDialogBuilder(activity)
+        val builder = MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.review_feedback_title)
             .setView(editor.root)
-            .create()
+        // Feedback asks for Like or Dislike: Done keeps the editor open with text but no choice, and says so.
+        if (chooseFirst && existing == null) builder.setPositiveButton(R.string.review_feedback_done, null)
+        val created = builder.create()
         dialog?.dismiss()
         dialog = created
         fun comment() = editor.reviewFeedbackComment.text?.toString().orEmpty()
+        if (chooseFirst && existing == null) {
+            created.setOnShowListener {
+                created.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setOnClickListener {
+                    if (nothingChosen() && comment().isNotBlank()) {
+                        editor.reviewFeedbackCommentLayout.error = activity.getString(R.string.review_feedback_choose)
+                    } else {
+                        created.dismiss()
+                    }
+                }
+            }
+        }
         // There is no Save or Cancel: closing the editor saves it, unless Delete or Change passage took over.
         var handled = false
         created.setOnDismissListener {
@@ -389,9 +412,19 @@ internal class ReviewFeedbackController(
             val polarity = chosenPolarity()
             val text = comment()
             if (existing == null) {
-                // A new comment is kept once it has text; closing an empty one saves nothing.
                 val anchor = newAnchor ?: return@setOnDismissListener
-                if (text.isBlank()) return@setOnDismissListener
+                if (chooseFirst) {
+                    // Feedback is kept once Like or Dislike is chosen, with or without text.
+                    if (nothingChosen()) {
+                        if (text.isNotBlank()) {
+                            AppSnackbar.make(binding.root, R.string.review_feedback_not_saved_choose, Snackbar.LENGTH_LONG).show()
+                        }
+                        return@setOnDismissListener
+                    }
+                } else if (text.isBlank()) {
+                    // A new comment is kept once it has text; closing an empty one saves nothing.
+                    return@setOnDismissListener
+                }
                 save(card) { ReviewCardFeedback.create(card.id, polarity, text, anchor(), originId(), version = versionOf(card)) }
             } else if (polarity != existing.polarity || ReviewCardFeedback.cleanComment(text) != existing.comment) {
                 save(card) { ReviewCardFeedback.edit(existing.id, polarity, text, originId(), version = versionOf(card)) }

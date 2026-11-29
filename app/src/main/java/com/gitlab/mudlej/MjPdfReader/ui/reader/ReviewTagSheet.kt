@@ -450,7 +450,8 @@ internal fun createReviewTagSheet(
     binding.root.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
         if (bottom - top != oldBottom - oldTop) binding.root.post(::showFocusedNote)
     }
-    bindReviewContextNotes(context, binding, draft)
+    // "About this…" (a note shared by the cards of a section, page or document) is not offered (20 Nov 2026).
+    // Its layout stays hidden; notes already written stay in the data.
     render()
     return BottomSheetDialog(context).apply {
         setContentView(binding.root)

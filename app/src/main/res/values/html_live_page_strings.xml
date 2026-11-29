@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written for Thoughts. License is GPLv3. -->
+<resources>
+    <!-- Live HTML pages (protocol/html-live-pages.md §2, LivePageActivity). -->
+    <string name="live_page_bar" translatable="false">Live · %1$s</string>
+    <string name="live_page_reload" translatable="false">Reload</string>
+    <string name="live_page_retry" translatable="false">Retry</string>
+    <string name="live_page_open" translatable="false">Open</string>
+    <string name="live_page_consent" translatable="false">This page loads %1$s from the network. Open it?</string>
+    <string name="live_page_unreachable" translatable="false">This live page is at %1$s, which this device cannot reach.</string>
+    <string name="live_page_unreachable_loopback" translatable="false">On this phone, %1$s is the phone itself, not the computer that runs the page.</string>
+    <string name="live_page_http_refused" translatable="false">This page uses http, which the phone does not load from %1$s.\n\nThe phone loads http only from itself, a local network or Tailscale; other addresses need https.</string>
+    <string name="live_page_certificate" translatable="false">This live page at %1$s has a certificate this device does not trust.</string>
+    <string name="live_page_stopped" translatable="false">The live page at %1$s stopped.</string>
+    <string name="live_page_left_origin" translatable="false">Not opened here: %1$s is not on %2$s.</string>
+    <string name="live_page_no_downloads" translatable="false">A live page cannot download files here.</string>
+    <string name="live_page_needs_android_9" translatable="false">Live pages need Android 9 or newer.</string>
+    <!-- Text feedback on a live page (§2.1, LivePageFeedbackActivity). -->
+    <string name="live_page_feedback_unreadable" translatable="false">Could not read the selected text of this page.</string>
+    <string name="live_page_feedback_question_saved" translatable="false">Question saved</string>
+    <string name="live_page_feedback_comment_saved" translatable="false">Comment saved</string>
+    <string name="live_page_feedback_with_picture" translatable="false">%1$s, with a picture of the page</string>
+</resources>

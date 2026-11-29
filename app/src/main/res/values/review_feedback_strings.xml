@@ -12,6 +12,11 @@
     <string name="review_feedback_reopen">Reopen</string>
     <string name="review_feedback_needs_text">Write it first.</string>
     <string name="review_feedback_not_saved_needs_text">Not saved: a question or a comment needs its text.</string>
+    <!-- Feedback opens with nothing chosen (one Feedback button instead of Like and Dislike, 28 Nov 2026). -->
+    <string name="review_feedback_choose">Choose Like or Dislike.</string>
+    <string name="review_feedback_choose_kind">Choose Like, Dislike, Question or Comment.</string>
+    <string name="review_feedback_not_saved_choose">Not saved: choose Like or Dislike first.</string>
+    <string name="review_feedback_not_saved_choose_kind">Not saved: choose Like, Dislike, Question or Comment first.</string>
     <string name="review_feedback_show">Show</string>
     <string name="review_feedback_comment_hint_any">Your comment</string>
     <plurals name="review_feedback_earlier">
@@ -22,12 +27,17 @@
     <string name="review_feedback_disliked">Disliked</string>
     <string name="review_feedback_comment_hint">What do you like or dislike here?</string>
     <string name="review_feedback_title">Feedback</string>
+    <string name="review_feedback_done">Done</string>
     <string name="review_feedback_drawing">Drawing</string>
     <string name="review_feedback_text_box">Text</string>
     <string name="review_feedback_save">Save</string>
     <string name="review_feedback_delete">Delete</string>
     <string name="review_feedback_created">Created %1$s</string>
     <string name="review_feedback_created_edited">Created %1$s, edited %2$s</string>
+    <!-- A comment the other person of a shared Project wrote: their username, then the dates. -->
+    <string name="review_feedback_by_dates">By %1$s · %2$s</string>
+    <!-- A comment the other person of a shared Project wrote, in a list: their username. -->
+    <string name="review_feedback_by">by %1$s</string>
     <string name="review_feedback_deleted">Feedback deleted</string>
     <string name="review_feedback_undo">Undo</string>
     <string name="review_feedback_failed">Could not save the feedback: %1$s</string>
@@ -52,4 +62,19 @@
     <string name="review_feedback_quote">“%1$s”</string>
     <string name="review_feedback_from_another_card">From another card</string>
     <string name="review_feedback_from_another_card_question">From another card · “%1$s”</string>
+    <!-- Pictures on a comment (document-feedback.md section 12). -->
+    <string name="feedback_picture_add">Add picture</string>
+    <string name="feedback_picture_adding">Adding picture…</string>
+    <string name="feedback_picture_camera">Take photo</string>
+    <string name="feedback_picture_gallery">Choose from gallery</string>
+    <string name="feedback_picture_remove">Remove picture</string>
+    <string name="feedback_picture_open">Picture %1$d</string>
+    <string name="feedback_picture_no_camera">No camera app on this phone</string>
+    <string name="feedback_picture_full">A comment has at most %1$d pictures</string>
+    <string name="feedback_picture_failed">Could not add the picture: %1$s</string>
+    <string name="feedback_picture_not_here">This picture is not on this phone yet: %1$s</string>
+    <plurals name="feedback_picture_count">
+        <item quantity="one">%1$d picture</item>
+        <item quantity="other">%1$d pictures</item>
+    </plurals>
 </resources>

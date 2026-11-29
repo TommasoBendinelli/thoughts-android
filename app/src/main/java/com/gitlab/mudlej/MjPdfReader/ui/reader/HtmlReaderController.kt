@@ -41,6 +41,7 @@ import com.gitlab.mudlej.MjPdfReader.ui.comment.CommentEditorConfig
 import com.gitlab.mudlej.MjPdfReader.ui.comment.CommentEditorDialog
 import com.gitlab.mudlej.MjPdfReader.ui.comment.CommentEditorValue
 import com.gitlab.mudlej.MjPdfReader.ui.html.HtmlEditionView
+import com.gitlab.mudlej.MjPdfReader.ui.html.addSelectionAction
 import com.gitlab.mudlej.MjPdfReader.ui.links.EXTRA_REMOTE_PDF_LINK
 import com.gitlab.mudlej.MjPdfReader.ui.links.installedRemotePdf
 import com.gitlab.mudlej.MjPdfReader.ui.review.ReviewCardDetailsActivity
@@ -667,16 +668,20 @@ internal class HtmlReaderController(
         override fun populate(menu: Menu) {
             val selection = lastSelection
             val inAnswer = selection?.answerCardId != null && review?.revealed == true
+            // The PDF's selection row: in a revealed answer the feedback icons and Copy, the rest under More;
+            // elsewhere Copy, Add review, Add comment and Read aloud in one row.
             var order = 0
             if (inAnswer) {
-                menu.add(0, ITEM_LIKE, order++, R.string.review_feedback_like).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                menu.add(0, ITEM_DISLIKE, order++, R.string.review_feedback_dislike).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                menu.add(0, ITEM_FEEDBACK_COMMENT, order++, R.string.review_feedback_comment).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                // One Feedback button (28 Nov 2026): its editor has Like, Dislike and the text.
+                menu.addSelectionAction(activity, ITEM_FEEDBACK, order++, R.string.review_feedback_title, R.drawable.ic_feedback_thumbs,
+                    ownColours = true)
             }
-            menu.add(0, ITEM_COPY, order++, R.string.copy).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-            if (review == null) menu.add(0, ITEM_CARD, order++, R.string.selection_add_review).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-            menu.add(0, ITEM_COMMENT, order++, R.string.add_comment).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-            menu.add(0, ITEM_READ_ALOUD, order, R.string.read_aloud).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            menu.addSelectionAction(activity, ITEM_COPY, order++, R.string.copy, R.drawable.ic_copy)
+            if (review == null) {
+                menu.addSelectionAction(activity, ITEM_CARD, order++, R.string.selection_add_review, R.drawable.ic_review_add, more = inAnswer)
+            }
+            menu.addSelectionAction(activity, ITEM_COMMENT, order++, R.string.add_comment, R.drawable.ic_comment_add, more = inAnswer)
+            menu.addSelectionAction(activity, ITEM_READ_ALOUD, order, R.string.read_aloud, R.drawable.ic_read_aloud, more = inAnswer)
         }
 
         override fun onItem(item: MenuItem): Boolean {
@@ -685,16 +690,15 @@ internal class HtmlReaderController(
                 ITEM_CARD -> withSelection { startCard(it) }
                 ITEM_COMMENT -> withSelection { startComment(it) }
                 ITEM_READ_ALOUD -> withSelection { activity.readAloud(it.text) }
-                ITEM_LIKE -> withSelection { giveFeedback(it, ReviewFeedbackAction.LIKE) }
-                ITEM_DISLIKE -> withSelection { giveFeedback(it, ReviewFeedbackAction.DISLIKE) }
-                ITEM_FEEDBACK_COMMENT -> withSelection { giveFeedback(it, ReviewFeedbackAction.COMMENT) }
+                ITEM_FEEDBACK -> withSelection { giveFeedback(it, ReviewFeedbackAction.FEEDBACK) }
                 else -> return false
             }
             return true
         }
     }
 
-    enum class ReviewFeedbackAction { LIKE, DISLIKE, COMMENT }
+    /** FEEDBACK opens the editor with neither Like nor Dislike chosen. */
+    enum class ReviewFeedbackAction { LIKE, DISLIKE, FEEDBACK, COMMENT }
 
     /** The viewer's current selection (fresh, not the debounced message), then clears it. */
     fun withSelection(action: (HtmlReaderModel.Selection) -> Unit) {
@@ -820,9 +824,7 @@ internal class HtmlReaderController(
         private const val ITEM_CARD = 102
         private const val ITEM_COMMENT = 103
         private const val ITEM_READ_ALOUD = 104
-        private const val ITEM_LIKE = 105
-        private const val ITEM_DISLIKE = 106
-        private const val ITEM_FEEDBACK_COMMENT = 107
+        private const val ITEM_FEEDBACK = 105
     }
 }
 

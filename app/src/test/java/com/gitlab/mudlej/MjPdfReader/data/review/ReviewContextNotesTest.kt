@@ -84,17 +84,17 @@ class ReviewContextNotesTest {
         val field = ReviewContextNotes.toJson(mapOf(
             Scope.PAGE to Note("7", "Page 7", " see figure 3 "),
             Scope.SECTION to Note("3 Method › 3.2 Loss", "3.2 Loss", ""),
-            Scope.DOCUMENT to Note("", "Paper", "x".repeat(600)),
+            Scope.DOCUMENT to Note("", "Paper", "x".repeat(20600)),  // cut at 20000, as every review note
         ))
         assertEquals(JsonParser.parseString(
             """{"section":{"key":"3 Method › 3.2 Loss","label":"3.2 Loss","text":""},""" +
                 """"page":{"key":"7","label":"Page 7","text":"see figure 3"},""" +
-                """"document":{"key":"","label":"Paper","text":"${"x".repeat(500)}"}}"""), field)
+                """"document":{"key":"","label":"Paper","text":"${"x".repeat(20000)}"}}"""), field)
         val event = JsonParser.parseString("""{"review_context_notes":$field}""").asJsonObject
         assertEquals(mapOf(
             "section" to Note("3 Method › 3.2 Loss", "3.2 Loss", ""),
             "page" to Note("7", "Page 7", "see figure 3"),
-            "document" to Note("", "Paper", "x".repeat(500)),
+            "document" to Note("", "Paper", "x".repeat(20000)),
         ), ReviewContextNotes.parse(event))
     }
 

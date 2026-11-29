@@ -450,6 +450,10 @@ class ReaderComposition(
         activity::setReviewCardsSheetOpen,
         activity::openRetiredReviewCard,
         activity::mergeReviewCardsFromSheet,
+        { activity.readingOverlayControllerOrNull },
+        activity::readingOverlayRequestDocument,
+        activity::readerAgentNotesDocument,
+        activity::readerAgentNotesPage,
     )
     val pdfLinkOverrideController = com.gitlab.mudlej.MjPdfReader.ui.reader.links.PdfLinkOverrideController(
         activity,
@@ -511,6 +515,8 @@ class ReaderComposition(
         { event -> activity.handleAgentProposalTap(event) },
         { event -> inlineAnnotationActionController.handleImmediatePdfTap(event) },
         { event -> formFieldController.handlePdfTap(event) },
+        // An agent's reading overlay lies under the user's own markup: it takes what they leave.
+        { event -> activity.handleReadingOverlayTap(event) },
         { _ ->
             inlineAnnotationActionController.handleEmptyTap()
             true
@@ -822,6 +828,7 @@ class ReaderComposition(
                     activity.openReviewCardIfRequested()
                     activity.openCitationPageIfRequested()
                     activity.openRemotePdfLinkIfRequested()
+                    activity.openReadingOverlayIfRequested()
                     activity.openHtmlLinkDestinationIfRequested()
                     activity.openLinkOverrideTargetIfRequested()
                     activity.maybeRestoreAnnotations(event.documentUri, event.loadToken)
@@ -984,6 +991,8 @@ class ReaderComposition(
             userNotes = ::showUserNotes,
             reviewCards = ::showReviewCards,
             agentEdits = ::showAgentEdits,
+            readingOverlays = ::showReadingOverlays,
+            agentNotes = ::showAgentNotes,
             userHighlights = ::showUserHighlights,
             linksInFile = { readerNavigationController.showLinks() },
             print = ::printFile,
@@ -1213,6 +1222,16 @@ class ReaderComposition(
         activity.runAfterAnnotationSaveGate {
             readerNavigationController.showAgentEdits()
         }
+    }
+
+    private fun showReadingOverlays() {
+        if (!ui.checkHasFile()) return
+        activity.showReadingOverlays()
+    }
+
+    private fun showAgentNotes() {
+        if (!ui.checkHasFile()) return
+        readerNavigationController.showAgentNotes()
     }
 
     private fun showUserHighlights() {

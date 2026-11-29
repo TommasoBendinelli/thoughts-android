@@ -21,9 +21,25 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingHorizontal="12dp"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingEnd="12dp"
         android:paddingVertical="10dp">
+    <!-- A briefcase for a project card, the cards icon for a knowledge card. -->
+    <ImageView
+        android:id="@+id/reviewCardKindIcon"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:layout_marginTop="2dp"
+        android:layout_marginEnd="10dp"
+        android:importantForAccessibility="yes"
+        app:tint="?attr/colorOnSurfaceVariant"
+        android:src="@drawable/ic_review_cards" />
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_weight="1"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
         <TextView
             android:id="@+id/reviewCardQuestion"
             android:maxLines="3"
@@ -50,5 +66,6 @@
             android:minHeight="48dp"
             android:text="@string/review_cards_sheet_review"
             android:visibility="gone" />
+    </LinearLayout>
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

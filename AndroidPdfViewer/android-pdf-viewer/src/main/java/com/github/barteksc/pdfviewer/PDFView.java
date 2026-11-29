@@ -49,6 +49,8 @@ import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.widget.RelativeLayout;
 
+import androidx.annotation.Nullable;
+
 import com.github.barteksc.pdfviewer.exception.PageRenderingException;
 import com.github.barteksc.pdfviewer.link.DefaultLinkHandler;
 import com.github.barteksc.pdfviewer.link.LinkHandler;
@@ -189,6 +191,15 @@ public class PDFView extends RelativeLayout {
     private static final float LINK_DESTINATION_STROKE_WIDTH_DP = 2.5f;
 
     private static final long LINK_DESTINATION_DURATION_MS = 2200L;
+
+    /** How long the passage a link names stays highlighted, unless a tap clears it sooner. */
+    static final long PLACE_HIGHLIGHT_DURATION_MS = 6000L;
+
+    private static final long PLACE_HIGHLIGHT_FADE_MS = 400L;
+
+    private static final int PLACE_HIGHLIGHT_FILL_COLOR = 0x55FFC107;
+
+    private static final int PLACE_HIGHLIGHT_NIGHT_FILL_COLOR = 0x66FFE082;
 
     private static final long WHEEL_SETTLE_DELAY_MS = 250;
 
@@ -992,6 +1003,19 @@ public class PDFView extends RelativeLayout {
 
     private long linkDestinationMarkerStartedAt;
 
+    /** The passage a followed link names ({@link #focusOnPagePlace}): its page, or -1 for none. */
+    private int placeHighlightPage = -1;
+
+    /** The passage, as fractions of its page from the top left. */
+    private RectF placeHighlightRect;
+
+    private long placeHighlightStartedAt;
+
+    private final Paint placeHighlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /** Starts the highlight's fade, then its end. */
+    private final Runnable placeHighlightFade = this::invalidate;
+
     private Paint reviewMaskPaint;
 
     private int reviewMaskPage = -1;
@@ -1492,10 +1516,12 @@ public class PDFView extends RelativeLayout {
         linkDestinationPage = -1;
         linkDestinationPdfPoint = null;
         linkDestinationMarkerStartedAt = 0L;
+        clearPlaceHighlight();
         reviewMaskPage = -1;
         reviewMaskRects.clear();
         reviewFeedback = Collections.emptyList();
         documentFeedback = Collections.emptyList();
+        readingOverlayMarks = Collections.emptyList();
         hasContentViewport = false;
 
         if (pdfFile != null) {
@@ -1818,6 +1844,8 @@ public class PDFView extends RelativeLayout {
         drawWithListener(canvas, currentPage, callbacks.getOnDraw());
         visiblePages.add(currentPage);
 
+        // An agent's reading guide lies under everything the user marked (reading-overlays.md §4).
+        drawReadingOverlays(canvas, visiblePages);
         drawFormFieldIndicators(canvas, visiblePages);
         drawHighlightAnnotationOverlays(canvas, visiblePages);
         drawAgentProposalOverlays(canvas, visiblePages);
@@ -1825,6 +1853,7 @@ public class PDFView extends RelativeLayout {
         drawLinkIndicators(canvas, visiblePages);
         drawLinkDestinationMarker(canvas, visiblePages);
         drawSearchHighlights(canvas, visiblePages);
+        drawPlaceHighlight(canvas, visiblePages);
         drawSelectedHighlightAnnotation(canvas);
 
         if (textSelectionManager != null) {
@@ -2436,6 +2465,246 @@ public class PDFView extends RelativeLayout {
             if (highlight.hasComment && last != null && visiblePages.contains(lastPage)) {
                 canvas.drawCircle(last.right + 5f * density, last.centerY(), 3f * density, dot);
             }
+        }
+    }
+
+    /**
+     * A mark of an agent's reading overlay (Thoughts protocol/reading-overlays.md §4): the lines of
+     * its passage as zero-based pages and normalized top-left rects, in reading order, and its kind.
+     */
+    public static final class ReadingOverlayMark {
+        public static final int READ = 0;
+        public static final int SKIM = 1;
+        public static final int SKIP = 2;
+        /** No advice: no wash, a line under the text. */
+        public static final int NOTE = 3;
+
+        public final String overlayId;
+        public final String markId;
+        public final int kind;
+        /** A mark with a comment has a marker just right of its passage, beside its first line. */
+        public final boolean hasComment;
+        public final List<Integer> pages;
+        public final List<RectF> rects;
+
+        public ReadingOverlayMark(String overlayId, String markId, int kind, boolean hasComment, List<Integer> pages, List<RectF> rects) {
+            this.overlayId = overlayId;
+            this.markId = markId;
+            this.kind = kind;
+            this.hasComment = hasComment;
+            this.pages = Collections.unmodifiableList(new ArrayList<>(pages));
+            List<RectF> copies = new ArrayList<>(rects.size());
+            for (RectF rect : rects) copies.add(new RectF(rect));
+            this.rects = Collections.unmodifiableList(copies);
+        }
+    }
+
+    /** The washes of §4: read green, skim yellow, skip grey, at their alpha; a note's blue line. */
+    public static final int READING_READ_WASH = Color.argb(51, 52, 168, 83);
+    public static final int READING_SKIM_WASH = Color.argb(56, 251, 188, 5);
+    public static final int READING_SKIP_WASH = Color.argb(56, 110, 110, 110);
+    public static final int READING_NOTE_LINE = Color.rgb(66, 133, 244);
+    private static final int[] READING_KIND_COLOURS = {Color.rgb(52, 168, 83), Color.rgb(251, 188, 5), Color.rgb(110, 110, 110), READING_NOTE_LINE};
+    /** A comment marker's size on screen and the extra reach of a tap on it, in dp. */
+    private static final float READING_MARKER_DP = 16f;
+    /** The space between a passage's text and its comment marker, in dp. */
+    private static final float READING_MARKER_GAP_DP = 6f;
+    private static final float READING_MARKER_REACH_DP = 12f;
+
+    /** The shown overlays' marks, the oldest overlay first so the newest is drawn on top and found first. */
+    private List<ReadingOverlayMark> readingOverlayMarks = Collections.emptyList();
+
+    public void setReadingOverlayMarks(List<ReadingOverlayMark> marks) {
+        readingOverlayMarks = marks == null ? Collections.<ReadingOverlayMark>emptyList() : new ArrayList<>(marks);
+        invalidate();
+    }
+
+    public void clearReadingOverlayMarks() {
+        if (readingOverlayMarks.isEmpty()) return;
+        readingOverlayMarks = Collections.emptyList();
+        invalidate();
+    }
+
+    /** The reading overlay marks currently drawn. */
+    public List<ReadingOverlayMark> getVisibleReadingOverlayMarks() {
+        return Collections.unmodifiableList(new ArrayList<>(shownReadingOverlayMarks()));
+    }
+
+    /** As document feedback: during a review not in the card's answer, and none while the page is covered. */
+    private List<ReadingOverlayMark> shownReadingOverlayMarks() {
+        if (pdfFile == null || readingOverlayMarks.isEmpty()) return Collections.emptyList();
+        if (reviewMaskRects.isEmpty()) return readingOverlayMarks;
+        if (reviewMaskInverted && !reviewMaskRevealed) return Collections.emptyList();
+        List<ReadingOverlayMark> shown = new ArrayList<>();
+        for (ReadingOverlayMark mark : readingOverlayMarks) {
+            boolean inAnswer = false;
+            for (int line = 0; line < mark.rects.size() && !inAnswer; line++) {
+                List<RectF> answer = reviewMaskRects.get(mark.pages.get(line));
+                if (answer == null) continue;
+                for (RectF rect : answer) {
+                    if (RectF.intersects(rect, mark.rects.get(line))) {
+                        inAnswer = true;
+                        break;
+                    }
+                }
+            }
+            if (!inAnswer) shown.add(mark);
+        }
+        return shown;
+    }
+
+    public static int readingOverlayKindColour(int kind) {
+        return READING_KIND_COLOURS[Math.max(0, Math.min(READING_KIND_COLOURS.length - 1, kind))];
+    }
+
+    /**
+     * Where each shown mark with a comment has its marker, in document coordinates, in [shown]'s
+     * order ({@link ReadingOverlayMarkerGeometry}): a small gap right of the passage's lines on the
+     * page of its first line, level with that line, or the page's right margin when the text leaves
+     * no room; markers that would overlap go one under the other.
+     */
+    private List<android.util.Pair<ReadingOverlayMark, RectF>> readingOverlayMarkers(List<ReadingOverlayMark> shown) {
+        float density = getResources().getDisplayMetrics().density;
+        float size = READING_MARKER_DP * density;
+        List<ReadingOverlayMark> marked = new ArrayList<>();
+        List<ReadingOverlayMarkerGeometry.Mark> inputs = new ArrayList<>();
+        for (ReadingOverlayMark mark : shown) {
+            if (!mark.hasComment || mark.rects.isEmpty()) continue;
+            int page = mark.pages.get(0);
+            RectF shownPage = normalizedTopLeftRectToDocument(page, new RectF(0f, 0f, 1f, 1f));
+            if (shownPage == null || shownPage.width() <= 0) continue;
+            List<ReadingOverlayMarkerGeometry.Box> lines = new ArrayList<>();
+            for (int line = 0; line < mark.rects.size(); line++) {
+                if (mark.pages.get(line) != page) continue;
+                RectF bounds = normalizedTopLeftRectToDocument(page, mark.rects.get(line));
+                if (bounds == null) continue;
+                lines.add(new ReadingOverlayMarkerGeometry.Box(bounds.left, bounds.top, bounds.right, bounds.bottom));
+            }
+            if (lines.isEmpty()) continue;
+            marked.add(mark);
+            inputs.add(new ReadingOverlayMarkerGeometry.Mark(page,
+                    new ReadingOverlayMarkerGeometry.Box(shownPage.left, shownPage.top, shownPage.right, shownPage.bottom), lines));
+        }
+        List<ReadingOverlayMarkerGeometry.Box> boxes = ReadingOverlayMarkerGeometry.place(inputs, size,
+                READING_MARKER_GAP_DP * density, 2f * density);
+        List<android.util.Pair<ReadingOverlayMark, RectF>> result = new ArrayList<>();
+        for (int index = 0; index < marked.size(); index++) {
+            ReadingOverlayMarkerGeometry.Box box = boxes.get(index);
+            if (box == null) continue;
+            result.add(new android.util.Pair<>(marked.get(index), new RectF(box.left, box.top, box.right, box.bottom)));
+        }
+        return result;
+    }
+
+    /** The comment marker of a mark in view coordinates, or null when it has none on screen now. */
+    @Nullable
+    public RectF getReadingOverlayMarkerOnScreen(String overlayId, String markId) {
+        for (android.util.Pair<ReadingOverlayMark, RectF> placed : readingOverlayMarkers(shownReadingOverlayMarks())) {
+            if (placed.first.overlayId.equals(overlayId) && placed.first.markId.equals(markId)) {
+                RectF rect = new RectF(placed.second);
+                rect.offset(currentXOffset, currentYOffset);
+                return rect;
+            }
+        }
+        return null;
+    }
+
+    /** Line [line] of a drawn mark in view coordinates, or null when it is not drawn. */
+    @Nullable
+    public RectF getReadingOverlayLineOnScreen(String overlayId, String markId, int line) {
+        for (ReadingOverlayMark mark : shownReadingOverlayMarks()) {
+            if (!mark.overlayId.equals(overlayId) || !mark.markId.equals(markId) || line < 0 || line >= mark.rects.size()) continue;
+            RectF rect = normalizedTopLeftRectToDocument(mark.pages.get(line), mark.rects.get(line));
+            if (rect != null) rect.offset(currentXOffset, currentYOffset);
+            return rect;
+        }
+        return null;
+    }
+
+    /**
+     * The mark whose comment marker is under view point (x, y), the newest on top; or null. Only a
+     * marker opens a mark (reading-overlays.md §4, "Asking about a mark"): a tap on a wash is the
+     * page's, as if the wash were not there.
+     */
+    @Nullable
+    public ReadingOverlayMark findReadingOverlayMarkerAt(float viewX, float viewY) {
+        List<ReadingOverlayMark> shown = shownReadingOverlayMarks();
+        if (shown.isEmpty()) return null;
+        float x = viewX - currentXOffset;
+        float y = viewY - currentYOffset;
+        float reach = READING_MARKER_REACH_DP * getResources().getDisplayMetrics().density;
+        List<android.util.Pair<ReadingOverlayMark, RectF>> markers = readingOverlayMarkers(shown);
+        for (int index = markers.size() - 1; index >= 0; index--) {
+            RectF bounds = new RectF(markers.get(index).second);
+            bounds.inset(-reach, -reach);
+            if (bounds.contains(x, y)) return markers.get(index).first;
+        }
+        return null;
+    }
+
+    private void drawReadingOverlays(Canvas canvas, Set<Integer> visiblePages) {
+        if (visiblePages == null) return;
+        List<ReadingOverlayMark> shown = shownReadingOverlayMarks();
+        if (shown.isEmpty()) return;
+        float density = getResources().getDisplayMetrics().density;
+        Paint wash = new Paint();
+        wash.setStyle(Style.FILL);
+        Paint underline = new Paint(Paint.ANTI_ALIAS_FLAG);
+        underline.setStyle(Style.STROKE);
+        underline.setStrokeCap(Paint.Cap.BUTT);
+        underline.setStrokeWidth(2f * density);
+        underline.setColor(READING_NOTE_LINE);
+        for (ReadingOverlayMark mark : shown) {
+            int colour = mark.kind == ReadingOverlayMark.READ ? READING_READ_WASH
+                    : mark.kind == ReadingOverlayMark.SKIM ? READING_SKIM_WASH
+                    : mark.kind == ReadingOverlayMark.SKIP ? READING_SKIP_WASH : 0;
+            wash.setColor(colour);
+            for (int line = 0; line < mark.rects.size(); line++) {
+                int page = mark.pages.get(line);
+                if (!visiblePages.contains(page)) continue;
+                RectF bounds = normalizedTopLeftRectToDocument(page, mark.rects.get(line));
+                if (bounds == null || bounds.width() <= 0 || bounds.height() <= 0) continue;
+                if (colour != 0) {
+                    canvas.drawRect(bounds, wash);
+                } else {
+                    float lineY = bounds.bottom + density;
+                    canvas.drawLine(bounds.left, lineY, bounds.right, lineY, underline);
+                }
+            }
+        }
+        Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        edge.setStyle(Style.STROKE);
+        edge.setStrokeWidth(density);
+        Paint lines = new Paint(Paint.ANTI_ALIAS_FLAG);
+        lines.setStyle(Style.STROKE);
+        lines.setStrokeCap(Paint.Cap.ROUND);
+        lines.setStrokeWidth(1.4f * density);
+        lines.setColor(Color.argb(230, 255, 255, 255));
+        for (android.util.Pair<ReadingOverlayMark, RectF> placed : readingOverlayMarkers(shown)) {
+            if (!visiblePages.contains(placed.first.pages.get(0))) continue;
+            int accent = readingOverlayKindColour(placed.first.kind);
+            // A small speech bubble in the kind's colour: a rounded body, a tail at its lower left.
+            RectF rect = placed.second;
+            RectF bubbleBody = new RectF(rect.left, rect.top, rect.right, rect.bottom - 3f * density);
+            Path bubble = new Path();
+            bubble.addRoundRect(bubbleBody, 3f * density, 3f * density, Path.Direction.CW);
+            Path tail = new Path();
+            tail.moveTo(bubbleBody.left + 3f * density, bubbleBody.bottom - density);
+            tail.lineTo(bubbleBody.left + 3f * density, rect.bottom);
+            tail.lineTo(bubbleBody.left + 8f * density, bubbleBody.bottom - density);
+            tail.close();
+            bubble.op(tail, Path.Op.UNION);
+            body.setColor(accent);
+            canvas.drawPath(bubble, body);
+            float[] hsv = new float[3];
+            Color.colorToHSV(accent, hsv);
+            hsv[2] *= 0.75f;
+            edge.setColor(Color.HSVToColor(hsv));
+            canvas.drawPath(bubble, edge);
+            float centre = bubbleBody.centerY();
+            canvas.drawLine(bubbleBody.left + 3.5f * density, centre - 2f * density, bubbleBody.right - 3.5f * density, centre - 2f * density, lines);
+            canvas.drawLine(bubbleBody.left + 3.5f * density, centre + 2f * density, bubbleBody.right - 6f * density, centre + 2f * density, lines);
         }
     }
 
@@ -5117,6 +5386,18 @@ public class PDFView extends RelativeLayout {
         }
     }
 
+    /** The 0-based page under a point of this view, or -1 (between pages, no document). */
+    public int pageIndexAtViewPoint(float viewX, float viewY) {
+        PdfFile file = pdfFile;
+        if (file == null) {
+            return -1;
+        }
+        float docX = -getCurrentXOffset() + viewX;
+        float docY = -getCurrentYOffset() + viewY;
+        int page = file.getPageAtOffset(isSwipeVertical() ? docY : docX, isSwipeVertical() ? docX : docY, getZoom());
+        return page >= 0 && page < file.getPagesCount() ? page : -1;
+    }
+
     public boolean startReviewRegionSelectionAt(float viewX, float viewY) {
         return reviewRegionSelectionManager != null
                 && reviewRegionSelectionManager.startAt(viewX, viewY);
@@ -6982,6 +7263,131 @@ public class PDFView extends RelativeLayout {
         linkDestinationMarkerStartedAt = SystemClock.uptimeMillis();
         invalidate();
         return true;
+    }
+
+    /**
+     * Goes to a place a link names (protocol/agent-notes.md "Links to a place in a PDF"), at the
+     * zoom of now: the point ([x], [y], fractions of the page from its top left; [x] NaN keeps the
+     * view's position across) near the top of the view, and the [passage] (fractions likewise, or
+     * null) in view across and highlighted until the next tap or for
+     * {@link #PLACE_HIGHLIGHT_DURATION_MS}. Without a passage the point gets the link destination
+     * pulse. False when the document or the view is not ready, or the page does not exist.
+     */
+    public boolean focusOnPagePlace(int pageIndex, float x, float y, @Nullable RectF passage) {
+        if (pdfFile == null || getWidth() == 0 || getHeight() == 0
+                || pageIndex < 0 || pageIndex >= pdfFile.getPagesCount() || Float.isNaN(y)) {
+            return false;
+        }
+        SizeF pageSize = pdfFile.getPagePointSize(pageIndex);
+        if (pageSize == null || pageSize.getWidth() <= 0 || pageSize.getHeight() <= 0) {
+            return false;
+        }
+        boolean hasX = !Float.isNaN(x) && !Float.isInfinite(x);
+        float pointX = (hasX ? x : 0.5f) * pageSize.getWidth();
+        float pointY = (1f - y) * pageSize.getHeight();
+        RectF point = pdfFile.pdfRectToDocument(pageIndex, zoom, pointX, pointY, pointX, pointY, false);
+        if (point == null) {
+            return false;
+        }
+        RectF passageOnPage = passage == null ? null : normalizedTopLeftRectToDocument(pageIndex, passage);
+        stopFling();
+        float margin = 16f * getResources().getDisplayMetrics().density;
+        float viewportLeft = getContentViewportLeft();
+        float viewportRight = getContentViewportRight();
+        float xOffset = currentXOffset;
+        if (passageOnPage != null) {
+            xOffset = PlaceScrollGeometry.revealOffset(currentXOffset, passageOnPage.left, passageOnPage.right,
+                    viewportLeft, viewportRight, margin);
+        } else if (hasX) {
+            xOffset = PlaceScrollGeometry.revealOffset(currentXOffset, point.left, point.left,
+                    viewportLeft, viewportRight, margin);
+        }
+        float yOffset = PlaceScrollGeometry.nearStartOffset(point.top, getContentViewportTop(),
+                getContentViewportBottom(), PlaceScrollGeometry.TOP_SHARE);
+        moveTo(clampTargetXOffset(xOffset, zoom), clampTargetYOffset(yOffset, zoom));
+        loadPageByOffset();
+        loadPages();
+        if (passageOnPage != null) {
+            placeHighlightPage = pageIndex;
+            placeHighlightRect = new RectF(passage);
+            placeHighlightStartedAt = SystemClock.uptimeMillis();
+            removeCallbacks(placeHighlightFade);
+            postDelayed(placeHighlightFade, PLACE_HIGHLIGHT_DURATION_MS - PLACE_HIGHLIGHT_FADE_MS);
+        } else {
+            clearPlaceHighlight();
+            if (hasX) {
+                linkDestinationPage = pageIndex;
+                linkDestinationPdfPoint = new PointF(pointX, pointY);
+                linkDestinationMarkerStartedAt = SystemClock.uptimeMillis();
+            }
+        }
+        invalidate();
+        return true;
+    }
+
+    /** Ends the highlight of a followed link's passage (a tap does). */
+    public void clearPlaceHighlight() {
+        removeCallbacks(placeHighlightFade);
+        if (placeHighlightPage < 0) {
+            return;
+        }
+        placeHighlightPage = -1;
+        placeHighlightRect = null;
+        placeHighlightStartedAt = 0L;
+        invalidate();
+    }
+
+    /** The highlighted passage of a followed link in view coordinates, or null while there is none. */
+    @Nullable
+    public RectF getPlaceHighlightOnScreen() {
+        if (placeHighlightPage < 0 || placeHighlightRect == null || PlaceScrollGeometry.highlightVisibility(
+                SystemClock.uptimeMillis() - placeHighlightStartedAt, PLACE_HIGHLIGHT_DURATION_MS, PLACE_HIGHLIGHT_FADE_MS) <= 0f) {
+            return null;
+        }
+        RectF rect = normalizedTopLeftRectToDocument(placeHighlightPage, placeHighlightRect);
+        if (rect != null) {
+            rect.offset(currentXOffset, currentYOffset);
+        }
+        return rect;
+    }
+
+    private void drawPlaceHighlight(Canvas canvas, Set<Integer> visiblePages) {
+        if (pdfFile == null || placeHighlightPage < 0 || placeHighlightRect == null) {
+            return;
+        }
+        float visibility = PlaceScrollGeometry.highlightVisibility(SystemClock.uptimeMillis() - placeHighlightStartedAt,
+                PLACE_HIGHLIGHT_DURATION_MS, PLACE_HIGHLIGHT_FADE_MS);
+        if (visibility <= 0f) {
+            clearPlaceHighlight();
+            return;
+        }
+        if (visibility < 1f) {
+            postInvalidateOnAnimation();
+        }
+        if (visiblePages == null || !visiblePages.contains(placeHighlightPage)) {
+            return;
+        }
+        RectF bounds = normalizedTopLeftRectToDocument(placeHighlightPage, placeHighlightRect);
+        if (bounds == null) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        bounds.inset(-2f * density, -1.5f * density);
+        float radius = 2f * density;
+        int fill = nightMode ? PLACE_HIGHLIGHT_NIGHT_FILL_COLOR : PLACE_HIGHLIGHT_FILL_COLOR;
+        int stroke = nightMode ? LINK_DESTINATION_NIGHT_STROKE_COLOR : LINK_DESTINATION_STROKE_COLOR;
+        placeHighlightPaint.setStyle(Paint.Style.FILL);
+        placeHighlightPaint.setColor(withAlpha(fill, visibility));
+        canvas.drawRoundRect(bounds, radius, radius, placeHighlightPaint);
+        placeHighlightPaint.setStyle(Paint.Style.STROKE);
+        placeHighlightPaint.setStrokeWidth(1.5f * density);
+        placeHighlightPaint.setColor(withAlpha(stroke, visibility));
+        canvas.drawRoundRect(bounds, radius, radius, placeHighlightPaint);
+    }
+
+    private static int withAlpha(int color, float visibility) {
+        int alpha = Math.round(((color >>> 24) & 0xFF) * visibility);
+        return (alpha << 24) | (color & 0x00FFFFFF);
     }
 
     /** Centre an answer region in the space above the review card, preserving zoom and masks. */

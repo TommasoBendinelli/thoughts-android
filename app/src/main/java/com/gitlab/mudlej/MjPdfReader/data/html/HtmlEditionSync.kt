@@ -253,3 +253,17 @@ fun HtmlEditionStore.setAttachmentCardSupport(supported: Boolean) {
  */
 fun HtmlEditionStore.attachmentCardSupport(): Boolean =
     runCatching { File(root, "server-attachment-cards").readText().trim() == "yes" }.getOrDefault(false)
+
+fun HtmlEditionStore.setFeedbackPictureSupport(supported: Boolean) {
+    root.mkdirs()
+    File(root, "server-feedback-pictures").writeText(if (supported) "yes" else "no")
+}
+
+/**
+ * Whether the server takes pictures on document feedback (`document_feedback_pictures_v1`), as last
+ * seen when an HTML page was opened from a document; null until it was asked. A live page's feedback
+ * carries its picture only when it does (html-live-pages.md §2.1).
+ */
+fun HtmlEditionStore.feedbackPictureSupport(): Boolean? = runCatching {
+    when (File(root, "server-feedback-pictures").readText().trim()) { "yes" -> true; "no" -> false; else -> null }
+}.getOrNull()

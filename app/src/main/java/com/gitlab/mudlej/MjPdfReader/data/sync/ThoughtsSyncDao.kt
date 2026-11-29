@@ -239,6 +239,9 @@ interface ThoughtsSyncDao {
     @Query("SELECT * FROM ThoughtsProjection WHERE entityType = 'document_feedback' AND collection = 'document-feedback' AND deleted = 0 ORDER BY entityId")
     suspend fun documentFeedbackProjections(): List<ThoughtsProjectionEntity>
 
+    @Query("SELECT * FROM ThoughtsProjection WHERE entityType = 'reading_overlay' AND collection = 'reading-overlays' AND deleted = 0 ORDER BY entityId")
+    suspend fun readingOverlayProjections(): List<ThoughtsProjectionEntity>
+
     @Query("SELECT * FROM ThoughtsProjection WHERE entityType = 'review_tag_groups' AND collection = 'review-tags' AND entityId = 'groups' AND deleted = 0 LIMIT 1")
     suspend fun reviewTagGroupsProjection(): ThoughtsProjectionEntity?
 

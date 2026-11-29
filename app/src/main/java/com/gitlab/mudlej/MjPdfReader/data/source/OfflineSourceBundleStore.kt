@@ -851,6 +851,25 @@ class OfflineSourceBundleStore internal constructor(
             ?.let { com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentFile(path, it, sha) }
     }
 
+    /**
+     * Every HTML page the installed source bundles carry, with its downloaded object (the
+     * Library's "Web pages"): a built document carries all the pages of its folder. Pages whose
+     * object is not on this phone yet are left out and counted in [HtmlPageFiles.missing];
+     * opening a page verifies it.
+     */
+    @Synchronized
+    internal fun htmlPageFiles(): HtmlPageFiles {
+        val bundle = loadSourceOpenBundle(importStaged = false) ?: return HtmlPageFiles(emptyList(), 0)
+        val resources = bundle.resources.values.filter { it.kind == "html_attachment" }.sortedBy { it.path }
+        val files = resources.mapNotNull { resource ->
+            File(privateObjects, resource.objectId).takeIf { it.isFile && it.length() == resource.bytes }
+                ?.let { com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentFile(resource.path, it, resource.sha256) }
+        }
+        return HtmlPageFiles(files, resources.size - files.size)
+    }
+
+    internal data class HtmlPageFiles(val files: List<com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentFile>, val missing: Int)
+
     internal fun sourceWorkingFile(sourceFile: String): File? = safeWorkingFile(sourceFile)
 
     fun sourceSnapshot(sourceFile: String, sourceLine: Int): SourceSnapshot? {
@@ -1006,6 +1025,27 @@ class OfflineSourceBundleStore internal constructor(
             ).withObservedFile(working),
         )
         updateObservation(snapshot.sourceFile, working)
+    }
+
+    /**
+     * The server applied this phone's review edit of [sourceFile] (a card's markers, or its passage, removed
+     * or placed): the edit's result [afterSha256], kept in [objects], is the file's base from now on, as a
+     * TeX edit's is after its receipt ([applySuccessfulReceipt]). Before (28 Nov 2026) the base stayed where
+     * it was, so the server's next change to the file looked like a clash with the phone's own edit and the
+     * phone copy was set aside for a merge. A TeX draft waiting on the file keeps its base. Whether the
+     * base is now [afterSha256].
+     */
+    @Synchronized
+    internal fun adoptAcceptedReviewChange(sourceFile: String, afterSha256: String, objects: File): Boolean {
+        if (!isSha256(afterSha256)) return false
+        val state = readWorkingState(sourceFile) ?: return false
+        if (state.baseSha256 == afterSha256) return true
+        if (state.requestId != null || state.draftRevision > 0) return false
+        val bytes = readVerifiedObject(File(objects, afterSha256), afterSha256, SourceEditQueue.MAX_SOURCE_BYTES.toLong())
+            ?: return false
+        atomicWrite(File(privateObjects, afterSha256), bytes)
+        writeWorkingState(state.copy(baseSha256 = afterSha256, baseObject = afterSha256))
+        return true
     }
 
     @Synchronized
@@ -3040,8 +3080,13 @@ internal fun parseReviewCorrespondence(
             target.string("anchor_id"),
         )
     }.orEmpty()
-    val locations = value.getAsJsonArray("locations")?.map { element ->
+    // A proposal whose words the server marked "changed" (those that differ from its original text)
+    // highlights only those (28 Nov 2026); unmarked locations, from an older server, all count.
+    val onlyChanged = kind == "agent_edit" &&
+        value.getAsJsonArray("locations")?.any { it.isJsonObject && it.asJsonObject.boolean("changed") } == true
+    val locations = value.getAsJsonArray("locations")?.mapNotNull { element ->
         val location = element.asJsonObject
+        if (onlyChanged && !location.boolean("changed")) return@mapNotNull null
         val filename = location.string("pdf_filename").also {
             require(isSafePdfFilename(it) && it in pdfs)
         }

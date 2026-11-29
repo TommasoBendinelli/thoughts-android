@@ -35,6 +35,19 @@ class AgentPromptTemplatesTest {
         assertEquals("Card card-1\n", AgentPromptTemplates.renderForCard(fields, "Card {card_id}\n"))
     }
 
+    @Test fun theCardTextEndsWithTheCurrentReviewAfterTheFeedbackUnlessItsTemplatePlacesIt() {
+        // As the desktop's ReviewDocumentToolsTest: the answer being given now follows the feedback.
+        val review = "Current review (being given now, not saved yet):\n- Before seeing the answer: Unsure\n"
+        val withBoth = fields + ("answer_feedback" to "Answer feedback: liked \"x\"\n") + ("current_review" to review)
+        assertEquals("Card card-1\nAnswer feedback: liked \"x\"\n$review",
+            AgentPromptTemplates.renderForCard(withBoth, "Card {card_id}\n"))
+        assertEquals(review + "Card card-1\nAnswer feedback: liked \"x\"\n",
+            AgentPromptTemplates.renderForCard(withBoth, "{current_review}\nCard {card_id}\n"))
+        val card = AgentPromptTemplates.renderForCard(withBoth, AgentPromptTemplates.DEFAULT_AGENT_TEMPLATE)
+        assertTrue(card, card.endsWith("Answer feedback: liked \"x\"\n$review"))
+        assertTrue(AgentPromptTemplates.placeholders(AgentPromptTemplates.Kind.AGENT).any { it.first == "current_review" })
+    }
+
     @Test fun theStudyModePromptNamesTheMentraFolder() {
         assertEquals("Photos in /m/photos\n", AgentPromptTemplates.studyModePrompt("Photos in {mentra_folder}/photos\n", "/m"))
         val prompt = AgentPromptTemplates.studyModePrompt(AgentPromptTemplates.DEFAULT_STUDY_MODE_TEMPLATE,

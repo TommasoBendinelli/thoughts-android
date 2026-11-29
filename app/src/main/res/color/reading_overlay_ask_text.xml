@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written for Thoughts. License is GPLv3. -->
+<!-- Ask About This's label and icon on the Send blue: white, dimmed while the page is being sent. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:alpha="0.6" android:color="@android:color/white" android:state_enabled="false" />
+    <item android:color="@android:color/white" />
+</selector>

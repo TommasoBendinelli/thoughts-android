@@ -79,6 +79,8 @@ internal fun reviewCardPromptFields(
     pdfAnswerText: String?,
     /** The card's "Answer feedback:" section ([reviewCardFeedbackSection]), empty without feedback. */
     answerFeedback: String = "",
+    /** The review's "Current review" lines ([reviewCardCurrentReview]), empty when no answer is being given. */
+    currentReview: String = "",
 ): Map<String, String> {
     fun oneLine(value: String) = value.replace(Regex("\\s+"), " ").trim()
     val answer = if (passages.isNotEmpty()) passages.joinToString("\n\n") { it.text }
@@ -91,7 +93,53 @@ internal fun reviewCardPromptFields(
         "answer_source" to if (passages.isEmpty()) "" else reviewCardAnswerSourceLabel(passages),
         "answer_text" to answer,
         "answer_feedback" to answerFeedback.trimEnd(),
+        "current_review" to currentReview.trimEnd(),
     )
+}
+
+/**
+ * The review bar's side of [reviewCardCurrentReview], once the answer shows: [groups] each group's
+ * name and its chosen tags (labels, group order, only groups with a pick); [otherTags] chosen tags of
+ * no group, listed as [otherName]; [interval] "Again in: 6 weeks"; [notes] "Group: note" lines;
+ * [contextNotes] "Section note (label): text" lines.
+ */
+internal data class ReviewCurrentAnswer(
+    val groups: List<Pair<String, List<String>>>,
+    val otherTags: List<String>,
+    val otherName: String,
+    val interval: String,
+    val notes: List<String> = emptyList(),
+    val contextNotes: List<String> = emptyList(),
+)
+
+/**
+ * Copy for agent's "Current review" lines, as the desktop writes them (ReviewOverview::currentReviewText):
+ * the answer being given now, not saved yet. [before]: the before step's picks (labels, panel order)
+ * and its note, null when the card's review has no before step; [after]: the review bar, null while
+ * the answer is hidden. Empty when both are null.
+ */
+internal fun reviewCardCurrentReview(before: Pair<List<String>, String>?, after: ReviewCurrentAnswer?): String {
+    if (before == null && after == null) return ""
+    fun oneLine(text: String) = text.replace(Regex("\\s+"), " ").trim()
+    val lines = mutableListOf("Current review (being given now, not saved yet):")
+    if (before != null) {
+        val (tags, note) = before
+        var line = "- Before seeing the answer: " + if (tags.isEmpty()) "no tags" else tags.joinToString(", ")
+        oneLine(note).takeIf(String::isNotEmpty)?.let { line += " (note: $it)" }
+        lines += line
+    }
+    if (after != null) {
+        after.groups.forEach { (name, tags) -> lines += "- $name: ${tags.joinToString(", ")}" }
+        if (after.otherTags.isNotEmpty()) lines += "- ${after.otherName}: ${after.otherTags.joinToString(", ")}"
+        if (after.groups.isEmpty() && after.otherTags.isEmpty()) lines += "- Tags: none"
+        lines += "- ${after.interval}"
+        if (after.notes.isNotEmpty()) {
+            lines += "- Notes:"
+            after.notes.forEach { lines += "  - " + oneLine(it) }
+        }
+        after.contextNotes.forEach { lines += "- " + oneLine(it) }
+    }
+    return lines.joinToString("\n")
 }
 
 /**

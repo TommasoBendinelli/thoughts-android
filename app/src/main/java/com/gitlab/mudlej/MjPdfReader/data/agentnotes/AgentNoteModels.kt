@@ -37,6 +37,8 @@ data class AgentNoteReply(
      */
     val sources: String? = null,
 ) {
+    /** False for a reply of words alone to a note without a picture (agent_note_text_pages_v1). */
+    val hasPicture: Boolean get() = sequence == 0L || imageUrl.isNotBlank() || imageSha256.isNotBlank()
     /** [sources] as a choice this phone knows; null when absent or unknown. */
     val sourcesChoice: AgentNoteReplySources? get() = AgentNoteReplySources.fromApi(sources)
 
@@ -306,7 +308,8 @@ const val AGENT_NOTE_ANSWERER_UNKNOWN = "agent_note_answerer_unknown"
 /**
  * A tappable rectangle of a note's image (protocol/agent-notes.md "Links"): [left], [top], [width]
  * and [height] are fractions of the image; [href] is a web address or
- * `thoughts-pdf-link:<Library filename>.pdf?page=<0-based>`.
+ * `thoughts-pdf-link:<Library filename>.pdf?page=<0-based>`, optionally with a place of that page
+ * (`&x=<pt>&y=<pt>&rect=<x0>,<y0>,<x1>,<y1>`, "Links to a place in a PDF").
  */
 data class AgentNoteLink(
     val left: Float,
@@ -337,10 +340,13 @@ data class AgentNoteLink(
             return AgentNoteLink(values[0], values[1], values[2], values[3], href, json.string("label")?.takeIf(String::isNotBlank))
         }
 
-        /** A web address, or a page of a Library PDF as PDF links in the reader write it. */
+        /**
+         * A web address, a page of a Library PDF as PDF links in the reader write it, or a reading
+         * overlay's link (`thoughts://open/document?document_id=…&overlay=…`, reading-overlays.md §4).
+         */
         fun openable(href: String): Boolean =
             href.startsWith("https://", ignoreCase = true) || href.startsWith("http://", ignoreCase = true) ||
-                href.startsWith("thoughts-pdf-link:")
+                href.startsWith("thoughts-pdf-link:") || href.startsWith("thoughts://open/document")
 
         /** The link of [links] at the point ([x], [y], fractions of the image): the smallest that holds it, else the nearest within the slack. */
         fun at(links: List<AgentNoteLink>, x: Float, y: Float, slackX: Float, slackY: Float): AgentNoteLink? =
@@ -394,8 +400,25 @@ data class AgentNote(
 
     /** A page the user sent from the reader in study mode (`origin.kind` "phone_page"), not a note from an agent. */
     val isPhonePage: Boolean get() = origin?.string("kind") == PHONE_PAGE
+    /**
+     * Copy for agent's text sent to an agent (`origin.copy_for_agent`): the Mac's Send to Agent and Ask Agent,
+     * a new study session's start. It is for the agent, so no list shows it and the arrows never step onto it.
+     */
+    val isCopyForAgentPage: Boolean
+        get() = isPhonePage && origin?.get("copy_for_agent")?.let { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean } == true
+    /**
+     * A reading overlay mark's note (`origin.kind` "overlay_mark", agent-notes.md "Mark notes"): opened
+     * from its mark's popup only, so no list of notes shows it.
+     */
+    val isOverlayMark: Boolean get() = origin?.string("kind") == OVERLAY_MARK
     /** A page note still only on this phone: Send has not created it on the server yet. */
     val isUnsentPhonePage: Boolean get() = isPhonePage && imageUrl.isBlank() && sequence == 0L
+    /**
+     * False for a page of words alone (the desktop's New Note with no document open, server
+     * agent_note_text_pages_v1): a record from the server without an image. The phone shows such a
+     * note as a card of its words (AgentNoteWordsCard), drawn here.
+     */
+    val hasPicture: Boolean get() = sequence == 0L || imageUrl.isNotBlank() || imageSha256.isNotBlank()
     /** "png" or "jpg": the extension of the stored image file. */
     val imageExtension: String get() = if (mediaType.equals("image/jpeg", ignoreCase = true)) "jpg" else "png"
 
@@ -428,6 +451,8 @@ data class AgentNote(
     companion object {
         /** `origin.kind` of a page the user sends from the reader to their agent. */
         const val PHONE_PAGE = "phone_page"
+        /** `origin.kind` of the note that explains a reading overlay mark. */
+        const val OVERLAY_MARK = "overlay_mark"
 
         fun fromJson(json: JsonObject): AgentNote {
             val id = json.string("note_id") ?: throw IllegalArgumentException("Note without note_id")

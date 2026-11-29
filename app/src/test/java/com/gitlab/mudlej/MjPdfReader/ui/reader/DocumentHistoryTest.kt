@@ -67,4 +67,16 @@ class DocumentHistoryTest {
         val history = documentHistory(current, emptyList(), emptyList())
         assertEquals(listOf(HistoryVersion(current, true, null, emptyList())), history)
     }
+
+    /** A comment the other person of a shared Project wrote says whose it is (the server's shared_author). */
+    @Test fun aSharedCommentNamesTheOtherPerson() {
+        val theirs = DocumentFeedback.parse(record(1, "neutral", "the bound", "Is this tight?", current, 2, "2026-11-27T10:00:00Z",
+            kind = "other").payload.deepCopy().apply {
+            add("shared_author", JsonObject().apply { addProperty("username", "alex") })
+        })!!
+        val mine = record(2, "neutral", "the proof", "Shorter?", current, 3, "2026-11-27T10:05:00Z", kind = "other")
+        val comments = documentHistory(current, listOf(theirs, mine), emptyList()).single().comments
+        assertEquals(listOf("alex", null), comments.map { it.sharedAuthor })
+        assertEquals(listOf("Comment" to "Is this tight?", "Comment" to "Shorter?"), comments.map { it.label to it.text })
+    }
 }

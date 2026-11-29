@@ -28,14 +28,18 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
 import android.widget.AdapterView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import com.gitlab.mudlej.MjPdfReader.BuildConfig
@@ -49,6 +53,7 @@ import com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardMerge
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardMergeClient
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardMergeException
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardMergeUnsupportedException
+import com.gitlab.mudlej.MjPdfReader.data.review.ReviewKinds
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewStore
 import com.gitlab.mudlej.MjPdfReader.data.source.OfflineAgentProposal
 import com.gitlab.mudlej.MjPdfReader.data.source.OfflineSourceBundleStore
@@ -102,7 +107,9 @@ import com.gitlab.mudlej.MjPdfReader.ui.links.parseRemotePdfLink
 import com.gitlab.mudlej.MjPdfReader.ui.reader.navigation.AgentNotePlace
 import com.gitlab.mudlej.MjPdfReader.ui.reader.navigation.EXTRA_AGENT_NOTE_PLACE
 import com.gitlab.mudlej.MjPdfReader.ui.reader.navigation.ReaderNoteHistory
+import com.gitlab.mudlej.MjPdfReader.ui.sync.askAgainForMobileData
 import com.gitlab.mudlej.MjPdfReader.ui.sync.showSyncTransferPrompt
+import com.gitlab.mudlej.MjPdfReader.ui.problemreport.readerProblemPlace
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.shockwave.pdfium.PdfPasswordException
@@ -123,22 +130,41 @@ import kotlinx.coroutines.withContext
 /** How long Undo stays offered after a tap on a proposal's ✓ accepted it. */
 private const val MARKER_ACCEPT_UNDO_MS = 8_000
 
+/** The Visible markup option "Reading overlays" (reading-overlays.md §4), on by default. */
+internal const val READING_OVERLAYS_MARKUP = "reading_overlays"
+
 class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
 
     private val TAG = "MainActivity"
     private lateinit var binding: ActivityMainBinding
     private lateinit var pref: Preferences
+
+    /** Thoughts saved text feedback made in an HTML page over the reader (or did not): what it says. */
+    private val pageFeedbackSaved = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val text = result.data?.getStringExtra(com.gitlab.mudlej.MjPdfReader.ui.html.LivePageFeedbackActivity.EXTRA_MESSAGE)
+            ?.takeIf(String::isNotBlank) ?: return@registerForActivityResult
+        if (::binding.isInitialized) AppSnackbar.make(binding.root, text, Snackbar.LENGTH_LONG).show()
+    }
+
+    /** Saves text feedback made in an HTML page over the reader ([HtmlAttachmentReaderController]). */
+    internal fun launchPageFeedback(intent: Intent) = pageFeedbackSaved.launch(intent)
     private lateinit var reader: ReaderComposition
     private lateinit var openDocumentTabsController: OpenDocumentTabsController
     private lateinit var reviewSessionController: ReviewSessionController
     /** Liked and disliked passages of the document read normally (document_feedback records). */
     private lateinit var documentFeedbackController: DocumentFeedbackController
+    /** Agents' reading overlays of the document (reading_overlay records) and the Overlay tab's data. */
+    private lateinit var readingOverlayController: ReadingOverlayController
+    internal val readingOverlayControllerOrNull: ReadingOverlayController?
+        get() = if (::readingOverlayController.isInitialized) readingOverlayController else null
     /** The PDF | HTML switch and the HTML view over the PDF (thoughts-html-view-SPEC.md). */
     internal lateinit var htmlReader: HtmlReaderController
     internal val htmlReaderOrNull: HtmlReaderController? get() = if (::htmlReader.isInitialized) htmlReader else null
     /** HTML attachment pages over the reader, their cards and reviews (thoughts-html-attachment-cards-SPEC.md). */
     internal lateinit var attachmentReader: HtmlAttachmentReaderController
     internal val attachmentReaderOrNull: HtmlAttachmentReaderController? get() = if (::attachmentReader.isInitialized) attachmentReader else null
+    /** Whether the review session is showing a card (an attachment card keeps its page open). */
+    internal val reviewSessionActive: Boolean get() = ::reviewSessionController.isInitialized && reviewSessionController.isActive
     internal val attachmentCardStatus by lazy { com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentCardStatus.of(this) }
 
     private val vm: ReaderViewModel by viewModels()
@@ -209,6 +235,8 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                     if (::reader.isInitialized) reader.readerNavigationController.refreshReviewCards()
                     // Feedback made on another device, or settled by this Sync.
                     if (::documentFeedbackController.isInitialized) documentFeedbackController.refresh()
+                    // Overlays an agent made meanwhile, or deletions settled by this Sync.
+                    if (::readingOverlayController.isInitialized) readingOverlayController.refresh()
                 }
             }
             if (::reader.isInitialized) reader.readerMenu.refreshSyncState()
@@ -259,6 +287,13 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         reviewSessionController.restoreState(savedInstanceState)
         studyPageBar = com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPageBar(this, binding.studyPageBar,
             documentOpen = { pdf.uri != null }, currentPage = ::studyPageOnScreen)
+        // Long press: Open in Agent Notes, the page under the press (the agent bar under the page went, 28 Nov 2026).
+        inlineAnnotationActionController.openInAgentNotes = { x, y ->
+            val index = binding.pdfView.pageIndexAtViewPoint(x, y).takeIf { it >= 0 } ?: binding.pdfView.currentPage
+            studyPageAt(index)?.let { page ->
+                com.gitlab.mudlej.MjPdfReader.ui.agentnotes.openStudyPageInAgentNotes(this, page)
+            }
+        }
         inlineAnnotationActionController.reviewFeedback = object : com.gitlab.mudlej.MjPdfReader.ui.reader.annotation.ReviewFeedbackActions {
             // Through the field: tests may swap the controller.
             override fun qualifies(request: com.github.barteksc.pdfviewer.PDFView.HighlightRequest) =
@@ -278,8 +313,24 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
             val sha = intent.getStringExtra(DocumentHistoryController.EXTRA_HISTORY_VERSION_SHA)
             if (id != null && sha != null) id to sha else null
         }
+        readingOverlayController = ReadingOverlayController(this, binding, { pdf }, { ReviewStore(this).originIdentity() },
+            markupShown = { highlightPreferences.getBoolean(READING_OVERLAYS_MARKUP, true) },
+            showMarkup = {
+                highlightPreferences.edit().putBoolean(READING_OVERLAYS_MARKUP, true).apply()
+                applyHighlightOptions()
+            },
+            studyPage = ::studyPageAt,
+            agentBarComment = { if (::studyPageBar.isInitialized) studyPageBar.visibleComment() else null },
+            clearAgentBarComment = { if (::studyPageBar.isInitialized) studyPageBar.clearComment() },
+        ) {
+            val id = intent.getStringExtra(DocumentHistoryController.EXTRA_HISTORY_DOCUMENT_ID)
+            val sha = intent.getStringExtra(DocumentHistoryController.EXTRA_HISTORY_VERSION_SHA)
+            if (id != null && sha != null) id to sha else null
+        }
         inlineAnnotationActionController.documentFeedback = object : com.gitlab.mudlej.MjPdfReader.ui.reader.annotation.ReviewFeedbackActions {
             // Through the field: tests may swap the controller.
+            // Question… on a PDF selection: without this the default (false) hid it (28 Nov 2026).
+            override val offersQuestion: Boolean get() = documentFeedbackController.offersQuestion
             override fun qualifies(request: com.github.barteksc.pdfviewer.PDFView.HighlightRequest) =
                 documentFeedbackController.qualifies(request)
             override fun give(request: com.github.barteksc.pdfviewer.PDFView.HighlightRequest,
@@ -292,9 +343,13 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
             override fun cancelPassageChange() = documentFeedbackController.cancelPassageChange()
         }
         documentLoader.subscribe(object : com.gitlab.mudlej.MjPdfReader.ui.reader.load.DocumentListener {
-            override fun onDocumentReset() = documentFeedbackController.onDocumentReset()
+            override fun onDocumentReset() {
+                documentFeedbackController.onDocumentReset()
+                readingOverlayController.onDocumentReset()
+            }
             override fun onDocumentLoaded(event: com.gitlab.mudlej.MjPdfReader.ui.reader.load.DocumentLoadedEvent) {
                 documentFeedbackController.onDocumentLoaded()
+                readingOverlayController.onDocumentLoaded()
                 // An earlier version opened from History shows the page of the comment that was tapped.
                 val page = intent.getIntExtra(DocumentHistoryController.EXTRA_HISTORY_PAGE, 0)
                 if (page > 0) {
@@ -359,9 +414,13 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
     internal fun handleReaderIntent(intent: Intent) {
         setIntent(intent)
         refreshOpenDocumentTabs()
+        // The tab is reused for its document (documentLaunchMode intoExisting): opening the document
+        // shows the document, never an HTML page left open over it.
+        if (intent.data != null) attachmentReaderOrNull?.onDocumentOpened()
         val citationUri = intent.data?.takeIf {
             intent.hasExtra(ThoughtsCitationLinkActivity.EXTRA_CITATION_PAGE_INDEX) ||
                 intent.hasExtra(EXTRA_REMOTE_PDF_LINK) ||
+                intent.hasExtra(com.gitlab.mudlej.MjPdfReader.ui.links.EXTRA_READING_OVERLAY_ID) ||
                 intent.hasExtra(com.gitlab.mudlej.MjPdfReader.ui.reader.links.EXTRA_LINK_OVERRIDE_TARGET)
         }
         if (citationUri != null) {
@@ -377,6 +436,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                 binding.root.post {
                     openCitationPageIfRequested()
                     openRemotePdfLinkIfRequested()
+                    openReadingOverlayIfRequested()
                     openHtmlLinkDestinationIfRequested()
                     openLinkOverrideTargetIfRequested()
                 }
@@ -660,14 +720,34 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         applyHighlightOptions()
     }
 
+    /** The Overlay tab (reading-overlays.md §4); with [overlayId] on that overlay. */
+    internal fun showReadingOverlays(overlayId: String? = null) {
+        if (pdf.uri == null) return
+        readerNavigationController.showReadingOverlays(overlayId)
+    }
+
+    /** A tap on a reading overlay's comment marker shows that mark (a tap on a wash is the page's). */
+    internal fun handleReadingOverlayTap(event: MotionEvent): Boolean =
+        ::readingOverlayController.isInitialized && readingOverlayController.handleTap(event)
+
+    /** An overlay= link (reading-overlays.md §4): the Overlay tab on that overlay, shown. */
+    fun openReadingOverlayIfRequested() {
+        val overlayId = intent.getStringExtra(com.gitlab.mudlej.MjPdfReader.ui.links.EXTRA_READING_OVERLAY_ID) ?: return
+        intent.removeExtra(com.gitlab.mudlej.MjPdfReader.ui.links.EXTRA_READING_OVERLAY_ID)
+        if (!::readingOverlayController.isInitialized) return
+        readingOverlayController.requestOverlay(overlayId)
+        readerNavigationController.showReadingOverlays(overlayId)
+    }
+
     internal fun enableReviewMarkup() {
         highlightPreferences.edit().putBoolean("comments", true).putBoolean("agent_edits", true).apply()
         applyHighlightOptions()
     }
 
     internal fun showHighlightOptions() {
-        val keys = arrayOf("comments", "agent_edits", "review")
-        val labels = arrayOf(getString(R.string.comments_title), getString(R.string.agent_proposal_type), getString(R.string.pdf_highlights_review))
+        val keys = arrayOf("comments", "agent_edits", "review", READING_OVERLAYS_MARKUP)
+        val labels = arrayOf(getString(R.string.comments_title), getString(R.string.agent_proposal_type), getString(R.string.pdf_highlights_review),
+            getString(R.string.reading_overlays_markup))
         val checked = keys.map { highlightPreferences.getBoolean(it, it != "review") }.toBooleanArray()
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.pdf_highlights)
@@ -684,6 +764,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
             highlightPreferences.getBoolean("comments", true),
             highlightPreferences.getBoolean("agent_edits", true),
         )
+        if (::readingOverlayController.isInitialized) readingOverlayController.onMarkupChanged()
         reviewHighlightsJob?.cancel()
         binding.pdfView.setReviewHighlights(emptyMap())
         binding.pdfView.setReviewCardMarkers(emptyList()) { cardId ->
@@ -736,6 +817,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                         kindMark = com.gitlab.mudlej.MjPdfReader.ui.review.reviewKindMark(this@MainActivity, item.card)),
                     reviewable = false,
                     retired = true,
+                    projectCard = item.card.isProjectCard,
                 )
             }
             val cards = documentReviewCards(all, filename, reading, hash)
@@ -767,6 +849,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                             }),
                         reviewable = attachment != null || item.card.pdfSha256.equals(hash, ignoreCase = true),
                         reviewCount = item.reviewCount,
+                        projectCard = item.card.isProjectCard,
                     )
                 }
             ReviewCardsSheetContent(cards, retired)
@@ -1299,13 +1382,45 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         readerHistory.returnFromAgentNote(ReaderNoteHistory.returned(taskId))
     }
 
+    /**
+     * A link to a place of this PDF (another PDF's link or an agent note's): its page, with the
+     * point it names near the top of the view and its passage highlighted until the next tap or a
+     * few seconds (protocol/agent-notes.md "Links to a place in a PDF"); only the page when it
+     * names no place, or a page this PDF does not have.
+     */
     fun openRemotePdfLinkIfRequested() {
         val link = parseRemotePdfLink(intent.getStringExtra(EXTRA_REMOTE_PDF_LINK)) ?: return
         intent.removeExtra(EXTRA_REMOTE_PDF_LINK)
+        focusRemotePdfLinkPlace(link)
+    }
+
+    /**
+     * A link of a note shown in the reader's Agent notes sheet to a place of this PDF: a step of this
+     * tab's history (Back returns to where the reader was), then the place as [openRemotePdfLinkIfRequested]
+     * shows it, in the part of the page the sheet leaves free.
+     */
+    internal fun showAgentNoteLinkPlace(link: com.gitlab.mudlej.MjPdfReader.ui.links.RemotePdfLink) {
+        if (pdf.uri == null) return
+        readerHistory.recordJump(ReaderHistoryManager.Origin.LINK)
+        focusRemotePdfLinkPlace(link)
+    }
+
+    /** A reading overlay link of this document in the Agent notes sheet: the Overlay tab on that overlay, shown. */
+    internal fun showReadingOverlayFromAgentNote(overlayId: String) {
+        if (!::readingOverlayController.isInitialized) return
+        readingOverlayController.requestOverlay(overlayId)
+        readerNavigationController.showReadingOverlays(overlayId)
+    }
+
+    private fun focusRemotePdfLinkPlace(link: com.gitlab.mudlej.MjPdfReader.ui.links.RemotePdfLink) {
         val pageIndex = boundedReviewBrowserPageIndex(link.pageIndex, binding.pdfView.pageCount) ?: return
-        val destination = com.shockwave.pdfium.PdfDocument.Link(android.graphics.RectF(), pageIndex, null,
-            android.graphics.PointF(link.x, link.y))
-        if (!binding.pdfView.focusOnLinkDestination(destination)) binding.pdfView.jumpTo(pageIndex)
+        val place = binding.pdfView.getPagePointSize(pageIndex)
+            ?.takeIf { pageIndex == link.pageIndex }
+            ?.let { link.placeOnPage(it.width, it.height) }
+        val passage = place?.passage?.let { android.graphics.RectF(it.left, it.top, it.right, it.bottom) }
+        if (place == null || !binding.pdfView.focusOnPagePlace(pageIndex, place.x, place.y, passage)) {
+            binding.pdfView.jumpTo(pageIndex)
+        }
     }
 
     /** A document link followed in the HTML view: its named destination (doc-anchor or source label), when the PDF has it. */
@@ -1348,7 +1463,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         if (binding.manualReviewEditorCard.visibility == View.VISIBLE || pdf.annotationPdfSha256 == null) return
         dismissManualReviewEditor()
         htmlCardSelection = fields to selectedText
-        resetManualReviewFields(R.string.selection_review_instructions)
+        resetManualReviewFields(R.string.selection_review_instructions, pdf.name.removeSuffix(".pdf"), pdf.documentId.orEmpty())
         // One passage per card from the HTML view: Fedora places it from its quote.
         binding.manualReviewAnotherAreaButton.visibility = View.GONE
     }
@@ -1357,15 +1472,18 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         val (fields, selectedText) = htmlCardSelection ?: return
         val filename = pdf.name
         val hash = pdf.annotationPdfSha256 ?: return
+        val kind = manualReviewKindChoice()
         binding.manualReviewAddButton.isEnabled = false
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val card = ReviewStore(applicationContext).createHtmlCard(
+                    val store = newCardStore()
+                    val card = store.createHtmlCard(
                         pdfStem = filename.removeSuffix(".pdf"), pdfSha256 = hash, question = question, html = fields,
                         selectedText = selectedText,
                         documentId = pdf.documentId.orEmpty(), firstDueDays = firstDueDays, firstDueAt = firstDueAt,
                     ).getOrThrow()
+                    kind.recordFor(store, card.id)
                     runCatching { FedoraRepository(applicationContext).captureReviewCards() }
                         .onFailure { Log.w(TAG, "HTML review card remains durable for the next sync", it) }
                     card
@@ -1396,22 +1514,25 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         if (!com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentCards.validFields(fields)) return
         dismissManualReviewEditor()
         attachmentCardSelection = Triple(fields, owner, selectedText)
-        resetManualReviewFields(R.string.selection_review_instructions)
+        resetManualReviewFields(R.string.selection_review_instructions, owner.pdfStem, owner.documentId)
         // One passage per card, anchored by its text in the page.
         binding.manualReviewAnotherAreaButton.visibility = View.GONE
     }
 
     private fun createAttachmentReviewCard(question: String, firstDueDays: Long, firstDueAt: Instant?) {
         val (fields, owner, selectedText) = attachmentCardSelection ?: return
+        val kind = manualReviewKindChoice()
         binding.manualReviewAddButton.isEnabled = false
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val card = ReviewStore(applicationContext).createHtmlAttachmentCard(
+                    val store = newCardStore()
+                    val card = store.createHtmlAttachmentCard(
                         pdfStem = owner.pdfStem, pdfSha256 = owner.pdfSha256, question = question, attachment = fields,
                         selectedText = selectedText, documentId = owner.documentId,
                         firstDueDays = firstDueDays, firstDueAt = firstDueAt,
                     ).getOrThrow()
+                    kind.recordFor(store, card.id)
                     runCatching { FedoraRepository(applicationContext).captureReviewCards() }
                         .onFailure { Log.w(TAG, "Attachment review card remains durable for the next sync", it) }
                     card
@@ -1534,6 +1655,24 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
     /** History in the menu: the document's versions with their comments. */
     internal fun showDocumentHistory() = documentHistory.show(pdf, intent)
 
+    /**
+     * Report a problem in the reader's menu: posted so the menu has gone and the picture shows the
+     * page; the report says which document and page it was.
+     */
+    internal fun showProblemReport() {
+        val place = readerProblemPlace(
+            title = runCatching { shownDocumentTitle() }.getOrNull(),
+            page = binding.pdfView.currentPage,
+            pages = binding.pdfView.pageCount,
+            htmlView = htmlReaderOrNull?.isActive == true,
+        )
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
+                com.gitlab.mudlej.MjPdfReader.ui.problemreport.ProblemReportDialog(this, place).show()
+            }
+        }
+    }
+
     internal fun showDocumentStatus() {
         val document = currentStatusDocument()
         if (!document.filename.endsWith(".pdf", ignoreCase = true)) return
@@ -1630,6 +1769,12 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
 
     private var manualReviewTextSelection: com.github.barteksc.pdfviewer.PDFView.HighlightRequest? = null
     private var manualReviewCustomDueAt: Instant? = null
+    /** The store Add review card saves to; tests give their own. */
+    internal var newCardStore: () -> ReviewStore = { ReviewStore(applicationContext) }
+    // The kind the document's Projects give the card being added: the "Project card" box's default,
+    // null until worked out (the box waits, and nothing is recorded).
+    private var manualReviewFollowedKind: String? = null
+    private var manualReviewKindJob: Job? = null
     // Areas kept with "Add another area"; pages are 1-based in the displayed PDF, like the selection.
     private val manualReviewKeptRegions = mutableListOf<com.gitlab.mudlej.MjPdfReader.data.review.ReviewAnswerRegion>()
     private val manualReviewKeptTexts = mutableListOf<String>()
@@ -1640,8 +1785,12 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
     private var manualReviewAreaSession: com.gitlab.mudlej.MjPdfReader.data.review.ReviewAreaEditSession? = null
     private var manualReviewAreaProblem: String? = null
 
-    /** Opening the editor for the next area keeps the question and due date typed so far. */
-    private fun resetManualReviewFields(instructions: Int) {
+    /**
+     * Opening the editor for the next area keeps the question, due date and "Project card" box so
+     * far; a new card's box starts as the Projects of [pdfStem] (document [documentId], blank for
+     * the PDF's) give new cards.
+     */
+    private fun resetManualReviewFields(instructions: Int, pdfStem: String?, documentId: String = "") {
         if (manualReviewKeptRegions.isNotEmpty()) {
             binding.manualReviewInstructions.text =
                 getString(R.string.manual_review_areas_selected, manualReviewKeptAreas + 1)
@@ -1651,6 +1800,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
             binding.manualReviewFirstDue.setSelection(2)
             manualReviewCustomDueAt = null
             binding.manualReviewCustomDueButton.setText(R.string.manual_review_choose_custom_due)
+            showManualReviewKind(pdfStem, documentId)
         }
         binding.manualReviewQuestionLayout.error = null
         binding.manualReviewAddButton.isEnabled = true
@@ -1659,6 +1809,40 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
             reviewCardHiddenForEditor = true
         }
         binding.manualReviewEditorCard.visibility = View.VISIBLE
+    }
+
+    /**
+     * Ticks "Project card" when the Projects of [pdfStem] give new cards the project kind
+     * ([ReviewStore.newCardKind]); the box is offered once that is known.
+     */
+    private fun showManualReviewKind(pdfStem: String?, documentId: String) {
+        manualReviewKindJob?.cancel()
+        manualReviewFollowedKind = null
+        binding.manualReviewProjectCard.isChecked = false
+        binding.manualReviewProjectCard.isEnabled = false
+        pdfStem ?: return
+        val store = newCardStore
+        manualReviewKindJob = lifecycleScope.launch {
+            val kind = withContext(Dispatchers.IO) {
+                runCatching { store().newCardKind(pdfStem, documentId) }
+                    .onFailure { Log.w(TAG, "Could not read the card kind of the document's Projects", it) }.getOrNull()
+            } ?: return@launch
+            manualReviewFollowedKind = kind
+            binding.manualReviewProjectCard.isChecked = kind == ReviewKinds.PROJECT
+            binding.manualReviewProjectCard.isEnabled = true
+        }
+    }
+
+    /** The "Project card" box of the card being added, read when Add is pressed. */
+    private fun manualReviewKindChoice() = ManualReviewKindChoice(binding.manualReviewProjectCard.isChecked, manualReviewFollowedKind)
+
+    /**
+     * After the card [cardId] is saved: its own kind, as Make project card / Make knowledge card
+     * records it, only when the box differs from its Projects' kind. Never fails the saved card.
+     */
+    private fun ManualReviewKindChoice.recordFor(store: ReviewStore, cardId: String) {
+        store.recordNewCardKind(cardId, projectCard, followedKind)
+            .onFailure { Log.w(TAG, "The new review card keeps the kind its Projects give it", it) }
     }
 
     /** The areas the editor's Add would save: kept ones plus the current selection or box. */
@@ -1704,7 +1888,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         if (regions.isEmpty()) return
         manualReviewTextSelection = request
         inlineAnnotationActionController.hideActions()
-        resetManualReviewFields(R.string.selection_review_instructions)
+        resetManualReviewFields(R.string.selection_review_instructions, currentManualReviewDocument(regions.first().page - 1)?.pdfStem)
         findManualReviewSection(request, regions)
     }
 
@@ -1785,6 +1969,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                                         question: String, firstDueDays: Long, firstDueAt: Instant?) {
         binding.manualReviewQuestionLayout.error = null
         binding.manualReviewAddButton.isEnabled = false
+        val kind = manualReviewKindChoice()
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1794,7 +1979,8 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                     val regions = plan.areas.map { area ->
                         com.gitlab.mudlej.MjPdfReader.data.review.ReviewAnswerRegion(area.page, RectF(area.left, area.top, area.right, area.bottom))
                     }
-                    val card = ReviewStore(applicationContext).createManualCard(
+                    val store = newCardStore()
+                    val card = store.createManualCard(
                         pdfStem = document.pdfStem,
                         pdfSha256 = document.pdfSha256,
                         page = regions.first().page,
@@ -1807,6 +1993,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                         firstDueAt = firstDueAt,
                         sectionPlacement = plan.placement,
                     ).getOrThrow()
+                    kind.recordFor(store, card.id)
                     runCatching { FedoraRepository(applicationContext).captureReviewCards() }
                         .onFailure { Log.w(TAG, "Section review card remains durable for the next sync", it) }
                     card
@@ -1837,17 +2024,21 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
             AppSnackbar.make(binding.root, R.string.manual_review_select_region, Snackbar.LENGTH_LONG).show()
             return
         }
-        resetManualReviewFields(R.string.manual_review_region_instructions)
+        val document = binding.pdfView.getReviewRegionSelection()?.let { currentManualReviewDocument(it.pageIndex) } ?: currentManualReviewDocument()
+        resetManualReviewFields(R.string.manual_review_region_instructions, document?.pdfStem)
     }
 
     /** The page on screen, for the study bar's page to the agent; null before the PDF has loaded. */
-    private fun studyPageOnScreen(): com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPage? {
+    private fun studyPageOnScreen(): com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPage? = studyPageAt(binding.pdfView.currentPage)
+
+    /** The page with 0-based [index] as the study bar sends it (a reading overlay mark's Ask About This); null before the PDF has loaded. */
+    private fun studyPageAt(index: Int): com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPage? {
         val uri = pdf.uri ?: return null
         val pages = binding.pdfView.pageCount
         if (pages <= 0) return null
         val fields = runCatching { agentDocumentFields() }.getOrDefault(emptyMap())
         return com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPage(
-            uri = uri, password = pdf.password, index = binding.pdfView.currentPage.coerceIn(0, pages - 1), pages = pages,
+            uri = uri, password = pdf.password, index = index.coerceIn(0, pages - 1), pages = pages,
             documentName = fields["document_name"]?.takeIf(String::isNotBlank) ?: pdf.name,
             documentId = pdf.documentId ?: fields["document_id"]?.takeIf(String::isNotBlank),
             documentFilename = fields["pdf"]?.takeIf(String::isNotBlank),
@@ -1866,6 +2057,34 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
     /** The tab menu's "Copy for agent" text for this document, viewing 1-based [page] and no selection. */
     internal fun agentDocumentDescriptionAt(page: Int): String =
         openDocumentTabsController.currentDocumentDescription(AgentReaderPlace(page = page, pages = binding.pdfView.pageCount))
+
+    /**
+     * The document the Overlay tab's Copy request names (ReadingOverlayRequests): its name, Library
+     * PDF file and document ID. Null for a Project read as one PDF, whose pages no overlay marks.
+     */
+    internal fun readingOverlayRequestDocument(): ReadingOverlayRequestDocument? {
+        if (pdf.projectReading != null) return null
+        val fields = openDocumentTabsController.currentDocumentFields()
+        val documentId = fields["document_id"].orEmpty().ifEmpty { pdf.documentId.orEmpty() }
+        return ReadingOverlayRequestDocument(fields["document_name"].orEmpty(), fields["pdf"].orEmpty().substringAfterLast('/'), documentId)
+    }
+
+    /**
+     * The open PDF as the Agent notes sheet finds its notes (ReaderAgentNoteSelection): its document
+     * id and Library file name, as Send Page names them; null when it has neither.
+     */
+    internal fun readerAgentNotesDocument(): ReaderAgentNotesDocument? {
+        if (pdf.uri == null) return null
+        val fields = runCatching { openDocumentTabsController.currentDocumentFields() }.getOrDefault(emptyMap())
+        val documentId = pdf.documentId?.takeIf(String::isNotBlank) ?: fields["document_id"].orEmpty()
+        val filename = fields["pdf"].orEmpty().substringAfterLast('/')
+        if (documentId.isBlank() && filename.isBlank()) return null
+        return ReaderAgentNotesDocument(documentId, filename)
+    }
+
+    /** The 0-based page on screen for the Agent notes sheet; null for a Project read as one PDF, whose pages are not the documents'. */
+    internal fun readerAgentNotesPage(): Int? =
+        binding.pdfView.currentPage.takeIf { pdf.projectReading == null && binding.pdfView.pageCount > 0 }
 
     /** The current document's placeholders for the review card prompts, with its page count as pdf_pages. */
     internal fun agentDocumentFields(): Map<String, String> =
@@ -1896,6 +2115,25 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         )
 
     private fun wireManualReviewEditor() {
+        // Above the keyboard even when the window is not resized for it (full screen): the keyboard's
+        // inset (or the navigation bar's) is added under the card; a resized window passes none.
+        val editorMargin = (binding.manualReviewEditorCard.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
+        ViewCompat.setOnApplyWindowInsetsListener(binding.manualReviewEditorCard) { card, insets ->
+            val bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.ime()).bottom
+            val params = card.layoutParams as ViewGroup.MarginLayoutParams
+            if (params.bottomMargin != editorMargin + bottom) {
+                params.bottomMargin = editorMargin + bottom
+                card.layoutParams = params
+            }
+            insets
+        }
+        // The body shrinks when the keyboard comes: the caret of the question stays in view.
+        binding.manualReviewEditorBody.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            val question = binding.manualReviewQuestion
+            if (bottom - top != oldBottom - oldTop && question.hasFocus()) {
+                question.post { question.bringPointIntoView(question.selectionEnd.coerceAtLeast(0)) }
+            }
+        }
         binding.manualReviewCancelButton.setOnClickListener { dismissManualReviewEditor() }
         binding.manualReviewAnotherAreaButton.setOnClickListener { keepManualReviewAreaAndSelectNext() }
         binding.manualReviewOnlySelectionButton.setOnClickListener { leaveManualReviewSection() }
@@ -2011,6 +2249,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         }
         binding.manualReviewQuestionLayout.error = null
         binding.manualReviewAddButton.isEnabled = false
+        val kind = manualReviewKindChoice()
         // Whether the document has source: null when this device cannot tell yet.
         var documentSourceAvailable: Boolean? = null
         lifecycleScope.launch {
@@ -2028,7 +2267,8 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                         "${document.pdfStem}.pdf", document.pdfSha256, selectedPages,
                     )
                     documentSourceAvailable = sourceAvailable
-                    val card = ReviewStore(applicationContext).createManualCard(
+                    val store = newCardStore()
+                    val card = store.createManualCard(
                         pdfStem = document.pdfStem,
                         pdfSha256 = document.pdfSha256,
                         page = (firstRegion?.page ?: (selection!!.pageIndex + 1)) - document.firstPage,
@@ -2043,6 +2283,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                         placeMarkersByHand = placeMarkersByHand,
                         linkAtNextSync = linkAtNextSync && sourceAvailable == null,
                     ).getOrThrow()
+                    kind.recordFor(store, card.id)
                     try {
                         FedoraRepository(applicationContext).captureReviewCards()
                     } catch (captureError: Throwable) {
@@ -2278,6 +2519,11 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         attachmentCardSelection = null
         manualReviewSectionJob?.cancel()
         manualReviewSectionJob = null
+        manualReviewKindJob?.cancel()
+        manualReviewKindJob = null
+        manualReviewFollowedKind = null
+        binding.manualReviewProjectCard.isChecked = false
+        binding.manualReviewProjectCard.isEnabled = false
         manualReviewSection = null
         manualReviewSectionDocument = null
         manualReviewSectionQuestion = null
@@ -2465,6 +2711,8 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         super.onResume()
         // An arrow pressed on the note while this tab stayed visible (split screen): no onStart came.
         if (ReaderNoteHistory.hasRequest(taskId)) returnFromAgentNote()
+        // The document read last: Back on a note leads here when no history step does.
+        ReaderNoteHistory.readerShown(taskId)
         // Intents come before onResume: a link from the note just left was recorded by now.
         if (::reader.isInitialized) readerHistory.settle()
         if (::studyPageBar.isInitialized) studyPageBar.refresh()
@@ -2741,7 +2989,10 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
 
     override fun onDestroy() {
         // A closed tab: the notes window no longer leads back into it.
-        if (isFinishing) ReaderNoteHistory.returned(taskId)
+        if (isFinishing) {
+            ReaderNoteHistory.returned(taskId)
+            ReaderNoteHistory.readerClosed(taskId)
+        }
         if (::studyPageBar.isInitialized) studyPageBar.release()
         if (::openDocumentTabsController.isInitialized) {
             openDocumentTabsController.release()
@@ -2820,6 +3071,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                 SyncCommandCoordinator(applicationContext).start(target = null)
             }
             when {
+                askAgainForMobileData(this@MainActivity, result) -> onQueued(false)
                 result.reused || result.errorCode == "busy" -> {
                     AppSnackbar.make(
                         binding.root,
@@ -3108,5 +3360,8 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         val firstPage: Int = 0,
         val pageCount: Int = Int.MAX_VALUE,
     )
+
+    /** The "Project card" box when Add was pressed: ticked or not, and the kind the card's Projects gave. */
+    private data class ManualReviewKindChoice(val projectCard: Boolean, val followedKind: String?)
 
 }

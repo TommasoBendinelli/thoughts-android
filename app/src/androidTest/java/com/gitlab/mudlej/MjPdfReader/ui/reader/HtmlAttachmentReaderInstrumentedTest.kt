@@ -14,12 +14,16 @@ import android.view.WindowManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.gitlab.mudlej.MjPdfReader.R
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentCardStatus
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentCards
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentFile
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlReaderModel
+import com.gitlab.mudlej.MjPdfReader.data.html.LivePageFeedbackAction
 import com.gitlab.mudlej.MjPdfReader.data.render.PhoneRenderQueue
+import com.gitlab.mudlej.MjPdfReader.data.review.DocumentFeedback
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewCard
+import com.gitlab.mudlej.MjPdfReader.data.review.ReviewCardFeedback
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewInterval
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewStore
 import com.gitlab.mudlej.MjPdfReader.databinding.ActivityMainBinding
@@ -196,6 +200,78 @@ class HtmlAttachmentReaderInstrumentedTest {
                 awaitUi("card highlighted by its quote") { card.id in attachments.lastPlacement.placedCards }
                 screenshot("2-card-highlighted")
 
+                // Text feedback in the page, as on the Mac (document-feedback.md §8): Like on a selection saves
+                // feedback of this document made in the page: its path and version, the quote, the page state.
+                scenario.onActivity { assertTrue("feedback offered", attachments.canGiveFeedback()) }
+                val earlier = DocumentFeedback.forDocument(documentId).map { it.id }.toSet()
+                val likeDeadline = SystemClock.uptimeMillis() + 10_000
+                while (viewer("selectQuote", JsonObject().apply { addProperty("exact", answer) })?.asBoolean != true) {
+                    if (SystemClock.uptimeMillis() > likeDeadline) fail("quote not selectable for Like")
+                    SystemClock.sleep(200)
+                }
+                scenario.onActivity { attachments.giveFeedback(LivePageFeedbackAction.LIKE) }
+                awaitUi("Like saved", 20_000) { DocumentFeedback.forDocument(documentId).any { it.id !in earlier } }
+                val liked = DocumentFeedback.forDocument(documentId).single { it.id !in earlier }
+                assertTrue(liked.isInHtmlAttachment)
+                assertEquals(ReviewCardFeedback.Polarity.POSITIVE, liked.polarity)
+                assertEquals(path, liked.htmlAttachmentPath)
+                assertEquals(pageSha, liked.htmlAttachmentSha256)
+                assertEquals(answer, liked.exact)
+                assertEquals("#simulator", liked.pageHash)
+                assertEquals(hash, liked.pdfSha256)
+                screenshot("2b-liked")
+                DocumentFeedback.remove(liked.id, ReviewStore(context).originIdentity())
+
+                // A long press on the page's text: the PDF's icon row shows at the selection, not Android's text toolbar.
+                val spot = JsonParser.parseString(JsonParser.parseString(script("(function(){var e=Array.prototype.slice.call(" +
+                    "document.querySelectorAll('p,div,span')).filter(function(n){return n.children.length===0&&" +
+                    "n.textContent.indexOf('replays')>=0;})[0];var r=e.getBoundingClientRect();" +
+                    "return JSON.stringify([r.left+30,r.top+r.height/2]);})()")).asString).asJsonArray
+                val origin = IntArray(2)
+                var density = 1f
+                scenario.onActivity {
+                    attachments.webView!!.getLocationOnScreen(origin)
+                    density = attachments.webView!!.resources.displayMetrics.density
+                }
+                val pressX = origin[0] + (spot[0].asFloat * density).toInt()
+                val pressY = origin[1] + (spot[1].asFloat * density).toInt()
+                instrumentation.uiAutomation.executeShellCommand("input swipe $pressX $pressY $pressX $pressY 900").close()
+                awaitUi("icon row shown at the selection", 10_000) { attachments.webView!!.selectionBarShowing }
+                screenshot("2c-selection-row")
+                fun barButton(description: String): android.view.View? {
+                    fun find(view: android.view.View): android.view.View? = when {
+                        view.contentDescription?.toString() == description -> view
+                        view is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
+                        else -> null
+                    }
+                    var found: android.view.View? = null
+                    scenario.onActivity { found = attachments.webView!!.selectionBarContent?.let(::find) }
+                    return found
+                }
+                // More shows New review card in a second row; Feedback in the row opens the editor with nothing chosen,
+                // and Like there saves the selected words as feedback.
+                scenario.onActivity { assertFalse("New review card waits under More", barButton("New review card")!!.isShown) }
+                scenario.onActivity { barButton("More actions")!!.performClick() }
+                awaitUi("More's row shown") { barButton("New review card")?.isShown == true }
+                screenshot("2d-selection-row-more")
+                val beforeRowLike = DocumentFeedback.forDocument(documentId).map { it.id }.toSet()
+                scenario.onActivity { barButton(context.getString(R.string.review_feedback_title))!!.performClick() }
+                fun <T : android.view.View> inWindows(viewId: Int): T? =
+                    android.view.inspector.WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull { it.findViewById<T>(viewId) }
+                awaitUi("Feedback editor shown", 20_000) { inWindows<android.view.View>(R.id.reviewFeedbackLike)?.isShown == true }
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    val kinds = inWindows<com.google.android.material.button.MaterialButtonToggleGroup>(R.id.reviewFeedbackPolarity)!!
+                    assertEquals(android.view.View.NO_ID, kinds.checkedButtonId)
+                    kinds.check(R.id.reviewFeedbackLike)
+                    assertTrue(inWindows<android.view.View>(android.R.id.button1)!!.performClick())
+                }
+                awaitUi("Like from the row saved", 20_000) { DocumentFeedback.forDocument(documentId).any { it.id !in beforeRowLike } }
+                val rowLiked = DocumentFeedback.forDocument(documentId).single { it.id !in beforeRowLike }
+                assertTrue(rowLiked.isInHtmlAttachment)
+                assertTrue(rowLiked.exact, rowLiked.exact.isNotBlank() && "The simulator replays a week of agent traffic against your rules.".contains(rowLiked.exact))
+                awaitUi("icon row gone after Like", 10_000) { !attachments.webView!!.selectionBarShowing }
+                DocumentFeedback.remove(rowLiked.id, ReviewStore(context).originIdentity())
+
                 // Typing re-renders part of the page; the highlight stays.
                 script("(function(){var i=document.getElementById('senders');i.value='a';i.dispatchEvent(new Event('input'));})()")
                 awaitScript("re-rendered", "document.getElementById('result').textContent", "\"Simulated 1 changes.\"")
@@ -228,7 +304,10 @@ class HtmlAttachmentReaderInstrumentedTest {
                 assertFalse("masked text cannot be copied", (viewer("selectQuote", JsonObject().apply { addProperty("exact", answer) })
                     ?.let { viewer("copySelection")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty() } ?: "").contains("replays a week"))
                 viewer("clearSelection")
-                scenario.onActivity { assertFalse("no new cards during a review", attachments.canMakeCards()) }
+                scenario.onActivity {
+                    assertFalse("no new cards during a review", attachments.canMakeCards())
+                    assertFalse("no feedback during a review", attachments.canGiveFeedback())
+                }
                 screenshot("3-masked")
                 scenario.onActivity { binding.reviewRevealButton.performClick() }
                 val revealDeadline = SystemClock.uptimeMillis() + 10_000

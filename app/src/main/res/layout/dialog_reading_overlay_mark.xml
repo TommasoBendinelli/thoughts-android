@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written for Thoughts. License is GPLv3. -->
+<!-- A reading overlay mark's popup (reading-overlays.md §4, "Asking about a mark"), under the kind as
+     its title: the agent's comment, or the picture of the mark's note in its place ("Mark notes"; a
+     tap opens the note), the start of the quote, the byline (agent · overlay; a tap shows the overlay
+     in the Overlay tab) and Ask About This, whose question is the comment typed in the reader's agent
+     bar under the popup. A tap outside closes it. -->
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="24dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="16dp">
+
+        <TextView
+            android:id="@+id/readingOverlayMarkComment"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textAppearance="?attr/textAppearanceBodyLarge"
+            android:textIsSelectable="true"
+            tools:text="You know this from 6 cards." />
+
+        <!-- The mark's note, fetched while the comment shows: fitted to the width, scrolling when taller
+             than about 60% of the screen (set in code). -->
+        <ProgressBar
+            android:id="@+id/readingOverlayMarkNoteLoading"
+            style="?android:attr/progressBarStyleSmall"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:visibility="gone" />
+
+        <com.gitlab.mudlej.MjPdfReader.core.ui.MaxHeightNestedScrollView
+            android:id="@+id/readingOverlayMarkNoteScroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fadeScrollbars="false"
+            android:scrollbars="vertical"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/readingOverlayMarkNote"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
+                android:scaleType="fitCenter" />
+        </com.gitlab.mudlej.MjPdfReader.core.ui.MaxHeightNestedScrollView>
+
+        <TextView
+            android:id="@+id/readingOverlayMarkQuote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="14sp"
+            android:textStyle="italic"
+            tools:text="“the KL term keeps the policy close”" />
+
+        <TextView
+            android:id="@+id/readingOverlayMarkByline"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:layout_marginHorizontal="-8dp"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:minHeight="48dp"
+            android:paddingHorizontal="8dp"
+            android:textColor="?attr/colorPrimary"
+            android:textSize="14sp"
+            tools:text="Agent Study · What to read" />
+
+        <!-- Coloured as the study bar's Send: the dialog theme's own button colours left the label
+             white on the light popup. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/readingOverlayMarkAsk"
+            style="@style/Widget.Material3.Button.Icon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end"
+            android:layout_marginTop="12dp"
+            android:backgroundTint="@color/agent_note_send_background"
+            android:text="@string/reading_overlay_ask"
+            android:textColor="@color/reading_overlay_ask_text"
+            app:backgroundTint="@color/agent_note_send_background"
+            app:icon="@drawable/ic_send"
+            app:iconTint="@color/reading_overlay_ask_text"
+            app:strokeWidth="0dp" />
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>

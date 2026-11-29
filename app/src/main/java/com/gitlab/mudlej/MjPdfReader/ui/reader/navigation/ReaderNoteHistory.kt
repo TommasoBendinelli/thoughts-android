@@ -98,6 +98,24 @@ object ReaderNoteHistory {
 
     fun hasRequest(readerTaskId: Int): Boolean = readerTaskId in requests
 
+    /**
+     * The reader tab the person read last (the latest one shown): Back on a note that no reader
+     * arrow showed goes back to it.
+     */
+    @Volatile
+    var lastReaderTaskId: Int? = null
+        private set
+
+    /** The reader tab [readerTaskId] is on screen. */
+    fun readerShown(readerTaskId: Int) {
+        lastReaderTaskId = readerTaskId
+    }
+
+    /** The reader tab [readerTaskId] closed: Back no longer leads to it. */
+    fun readerClosed(readerTaskId: Int) {
+        if (lastReaderTaskId == readerTaskId) lastReaderTaskId = null
+    }
+
     /** The tab [readerTaskId] is shown again (or closed): the arrow pressed for it on the note, if any. */
     fun returned(readerTaskId: Int): Boolean? {
         if (shown?.readerTaskId == readerTaskId) shown = null

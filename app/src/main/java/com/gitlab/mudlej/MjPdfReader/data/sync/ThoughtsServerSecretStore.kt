@@ -3,6 +3,7 @@
 package com.gitlab.mudlej.MjPdfReader.data.sync
 
 import com.gitlab.mudlej.MjPdfReader.BuildConfig
+import com.gitlab.mudlej.MjPdfReader.data.signin.DeviceTokenStore
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -15,7 +16,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 data class ThoughtsServerConfig(val baseUrl: String, val token: String)
 
-class ThoughtsServerSecretStore(context: Context) {
+class ThoughtsServerSecretStore(context: Context) : DeviceTokenStore {
     private val preferences = context.applicationContext.getSharedPreferences(
         PREFERENCES_NAME,
         Context.MODE_PRIVATE,
@@ -65,7 +66,8 @@ class ThoughtsServerSecretStore(context: Context) {
     /** [baseUrl] when a token is saved with it (still without decrypting it), else null. */
     fun baseUrlWithToken(): String? = baseUrl()?.takeIf { preferences.getString(KEY_CIPHERTEXT, null) != null }
 
-    fun set(baseUrl: String, token: String) {
+    /** Saves [token] for [baseUrl]: typed into the device token dialog, or given by a sign-in. */
+    override fun set(baseUrl: String, token: String) {
         val normalizedUrl = baseUrl.trim().trimEnd('/')
         requireAllowedEnvironment(normalizedUrl)
         ThoughtsServerAddress.normalize(normalizedUrl)

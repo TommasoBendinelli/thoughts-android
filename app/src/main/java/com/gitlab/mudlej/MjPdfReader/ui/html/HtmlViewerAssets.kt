@@ -9,7 +9,7 @@ import android.content.res.AssetManager
  * by its `install-into.py`. Update by running that script; VendoredHtmlViewerTest checks the copy.
  */
 object HtmlViewerAssets {
-    const val PINNED_VERSION = "0.2.1"
+    const val PINNED_VERSION = "0.3.3"
     const val PROTOCOL = 1
     val INJECT = listOf("geometry.js", "text.js", "viewer.js")
     private const val DIR = "html-viewer"

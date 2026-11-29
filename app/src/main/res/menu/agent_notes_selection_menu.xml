@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written for Thoughts. License is GPLv3. The bar while notes are picked in the agent notes list. -->
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/agentNotesSelectionMarkRead"
+        android:icon="@drawable/ic_mark_read"
+        android:title="@string/agent_notes_mark_read"
+        app:contentDescription="@string/agent_notes_mark_read"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/agentNotesSelectionDelete"
+        android:icon="@drawable/ic_delete"
+        android:title="@string/delete"
+        app:contentDescription="@string/delete"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/agentNotesSelectionSelectAll"
+        android:title="@string/agent_notes_select_all"
+        app:showAsAction="never" />
+    <!-- Only while one note is picked and it names its conversation (what long-press offered before). -->
+    <item
+        android:id="@+id/agentNotesSelectionOpenConversation"
+        android:title="@string/proposal_open_conversation"
+        android:visible="false"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/agentNotesSelectionCopyLink"
+        android:title="@string/agent_conversation_copy_link"
+        android:visible="false"
+        app:showAsAction="never" />
+</menu>

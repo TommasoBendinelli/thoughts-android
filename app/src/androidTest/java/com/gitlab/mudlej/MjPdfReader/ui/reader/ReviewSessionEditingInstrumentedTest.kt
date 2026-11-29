@@ -145,11 +145,16 @@ class ReviewSessionEditingInstrumentedTest {
             instrumentation.waitForIdleSync()
             instrumentation.uiAutomation.waitForIdle(500, 5000)
             capture("review-rating-menu.png")
-            // Once the answer shows, Flip leaves the menu and Hide again takes its place.
+            // Once the answer shows, Flip leaves the menu; Hide again and Agent conversations are no
+            // longer in it (22 Nov 2026: Back to before step hides the answer again).
             assertTrue(menuItems("Flip").none { it.text?.toString() == "Flip" })
-            var hideItem = menuItems("Hide again").first { it.text?.toString() == "Hide again" }
-            while (!hideItem.isClickable && hideItem.parent != null) hideItem = hideItem.parent
-            assertTrue(hideItem.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertTrue(menuItems("Hide again").isEmpty())
+            assertTrue(menuItems("Agent conversations").isEmpty())
+            instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                ReviewSessionController::class.java.getDeclaredMethod("hideAgain").apply { isAccessible = true }.invoke(controller)
+            }
             instrumentation.waitForIdleSync()
             scenario.onActivity {
                 assertEquals(first.question, binding.reviewQuestion.text.toString())

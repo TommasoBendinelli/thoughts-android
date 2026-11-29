@@ -84,6 +84,8 @@ class DragPinchManager implements GestureDetector.OnGestureListener, GestureDete
 
     @Override
     public boolean onSingleTapConfirmed(MotionEvent e) {
+        // The passage a followed link highlighted stays until the next tap.
+        pdfView.clearPlaceHighlight();
         if (pdfView.handleReviewCardTap(e.getX(), e.getY())) return true;
         TextSelectionManager textSelectionManager = pdfView.getTextSelectionManager();
         if (textSelectionManager != null && textSelectionManager.handleSingleTap(e.getX(), e.getY())) {
@@ -180,6 +182,7 @@ class DragPinchManager implements GestureDetector.OnGestureListener, GestureDete
 
     @Override
     public boolean onDoubleTap(MotionEvent e) {
+        pdfView.clearPlaceHighlight();
         if (!pdfView.isDoubleTapEnabled() || pdfView.isZoomDisabled()) {
             return false;
         }

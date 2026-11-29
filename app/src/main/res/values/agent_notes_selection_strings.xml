@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written for Thoughts. License is GPLv3. Mark as Read and picking several notes in the agent notes list. -->
+<resources>
+    <string name="agent_notes_mark_all_read" translatable="false">Mark All as Read</string>
+    <string name="agent_notes_mark_read" translatable="false">Mark as Read</string>
+    <string name="agent_notes_select_all" translatable="false">Select All</string>
+    <string name="agent_notes_selected_count" translatable="false">%1$d selected</string>
+    <plurals name="agent_notes_delete_title" translatable="false">
+        <item quantity="one">Delete %1$d note?</item>
+        <item quantity="other">Delete %1$d notes?</item>
+    </plurals>
+    <string name="agent_notes_delete_message" translatable="false">They and your replies to them will be deleted on all devices.</string>
+</resources>

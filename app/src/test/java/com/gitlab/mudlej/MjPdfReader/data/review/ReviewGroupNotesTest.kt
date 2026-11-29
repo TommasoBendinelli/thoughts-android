@@ -10,9 +10,9 @@ import org.junit.Test
 
 class ReviewGroupNotesTest {
     @Test fun notesAreTrimmedCappedAndEmptyOnesDropped() {
-        val long = "x".repeat(600)
+        val long = "x".repeat(20600)
         assertEquals(
-            mapOf("g1" to "vague second step", "other" to "x".repeat(500)),
+            mapOf("g1" to "vague second step", "other" to "x".repeat(20000)),
             ReviewGroupNotes.normalize(mapOf("g1" to "  vague second step \n", "g2" to "   ", "other" to long, " " to "no group")),
         )
     }
@@ -55,7 +55,8 @@ class ReviewGroupNotesTest {
         val clash = groups + Group("note", "Clash", emptyList())
         assertEquals(listOf("Interest: cool", "Note: x"), ReviewGroupNotes.lines(linkedMapOf("note" to "x", "g2" to "cool"), clash))
         // Recorded like any group note: trimmed, capped, left out when empty.
-        assertEquals(mapOf("note" to "y".repeat(500)), ReviewGroupNotes.normalize(mapOf("note" to " " + "y".repeat(600))))
+        assertEquals(mapOf("note" to "y".repeat(600)), ReviewGroupNotes.normalize(mapOf("note" to " " + "y".repeat(600))))
+        assertEquals(mapOf("note" to "y".repeat(20000)), ReviewGroupNotes.normalize(mapOf("note" to " " + "y".repeat(20600))))
         assertNull(ReviewGroupNotes.toJson(mapOf("note" to "  ")))
         assertEquals(JsonParser.parseString("""{"g1":"Fair","note":"free text"}"""),
             ReviewGroupNotes.toJson(mapOf("g1" to "Fair", "note" to " free text ")))

@@ -52,6 +52,14 @@ internal class SettingsEntryProvider(private val preferences: Preferences) {
             },
             SettingEntry(
                 page = SettingsPage.AGENT_PROMPTS,
+                titleRes = R.string.server_agent_title,
+                summaryRes = R.string.server_agent_summary,
+                keywords = listOf("server", "agent", "claude", "anthropic", "api", "key", "model", "cap", "cost", "spend", "study", "session"),
+            ) { breadcrumb ->
+                serverAgentPreference(breadcrumb)
+            },
+            SettingEntry(
+                page = SettingsPage.AGENT_PROMPTS,
                 titleRes = R.string.copy_document_for_agent,
                 keywords = keywords,
             ) { breadcrumb ->
@@ -89,7 +97,7 @@ internal class SettingsEntryProvider(private val preferences: Preferences) {
                 page = SettingsPage.SYNCHRONIZATION,
                 titleRes = R.string.thoughts_server_title,
                 summaryRes = R.string.thoughts_server_not_configured,
-                keywords = listOf("server", "tailscale", "sync", "okular", "comments", "build"),
+                keywords = listOf("server", "sign in", "login", "password", "username", "devices", "sign out", "token", "sync", "comments", "build"),
             ) { breadcrumb ->
                 thoughtsServerPreference(breadcrumb)
             },

@@ -11,6 +11,8 @@ import androidx.core.view.doOnLayout
 import android.text.InputFilter
 import android.view.View
 import androidx.appcompat.widget.PopupMenu
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.gitlab.mudlej.MjPdfReader.R
 import com.gitlab.mudlej.MjPdfReader.core.ui.AppSnackbar
@@ -22,10 +24,15 @@ import com.gitlab.mudlej.MjPdfReader.data.review.ReviewSkipScope
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewCard
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewAnswerRegion
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewContextNotes
+import com.gitlab.mudlej.MjPdfReader.data.review.ReviewDraftContent
+import com.gitlab.mudlej.MjPdfReader.data.review.ReviewDraftSync
+import com.gitlab.mudlej.MjPdfReader.data.review.ReviewDrafts
+import com.gitlab.mudlej.MjPdfReader.data.review.ReviewTagScales
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewAnswerPhases
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewEntry
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewPhases
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewRecallPrediction
+import com.gitlab.mudlej.MjPdfReader.data.review.ReviewGroupNotes
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewTagGroups
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewTagMerges
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewInterval
@@ -126,12 +133,12 @@ internal class ReviewSessionHistory {
 
 /** The review card's ⋮ menu, in order; [id] is the menu item id. */
 internal enum class ReviewSessionMenuAction(val id: Int) {
-    FOCUS(7), MORE_INFO(5), COPY_FOR_AGENT(13), EDIT(1), AGENT_CONVERSATIONS(14),
+    FOCUS(7), MORE_INFO(5), COPY_FOR_AGENT(13), EDIT(1),
     /** "Make project card" or "Make knowledge card" (protocol/review-card-kinds.md section 5). */
     KIND(18),
     /** "Follow the Project (Knowledge)": only for a card with a kind of its own that a Project holds. */
     FOLLOW_PROJECT(19),
-    SKIP(12), FLIP(17), UNDO(3), HIDE_AGAIN(6), BACK_TO_BEFORE(16), RETIRE(15), DELETE(4), END(10),
+    SKIP(12), FLIP(17), UNDO(3), BACK_TO_BEFORE(16), RETIRE(15), DELETE(4), END(10),
 }
 
 /**
@@ -139,6 +146,8 @@ internal enum class ReviewSessionMenuAction(val id: Int) {
  * Flip (cover the rest, show the answer, to test the other way round) only while the answer is
  * covered; the review bar has a single Reveal. Retire card sits directly above Delete card, its
  * permanent alternative. [beforeLocked]: the before step was answered and locked, so it can be gone back to.
+ * Not in it (22 Nov 2026, to keep it short): Agent conversations (the card's conversations show by
+ * themselves) and Hide again (Back to before step hides the answer again).
  */
 internal fun reviewSessionMenuActions(
     hasCard: Boolean,
@@ -148,14 +157,12 @@ internal fun reviewSessionMenuActions(
     followProject: Boolean = false,
 ): List<ReviewSessionMenuAction> = buildList {
     if (hasCard) addAll(listOf(ReviewSessionMenuAction.FOCUS, ReviewSessionMenuAction.MORE_INFO,
-        ReviewSessionMenuAction.COPY_FOR_AGENT, ReviewSessionMenuAction.EDIT, ReviewSessionMenuAction.AGENT_CONVERSATIONS,
-        ReviewSessionMenuAction.KIND))
+        ReviewSessionMenuAction.COPY_FOR_AGENT, ReviewSessionMenuAction.EDIT, ReviewSessionMenuAction.KIND))
     if (hasCard && followProject) add(ReviewSessionMenuAction.FOLLOW_PROJECT)
     // Skip postpones (interval and scope) and keeps the card's tags, so it needs no revealed answer.
     if (hasCard) add(ReviewSessionMenuAction.SKIP)
     if (hasCard && !answerVisible) add(ReviewSessionMenuAction.FLIP)
     add(ReviewSessionMenuAction.UNDO)
-    if (hasCard && answerVisible) add(ReviewSessionMenuAction.HIDE_AGAIN)
     if (hasCard && beforeLocked) add(ReviewSessionMenuAction.BACK_TO_BEFORE)
     if (hasCard) addAll(listOf(ReviewSessionMenuAction.RETIRE, ReviewSessionMenuAction.DELETE))
     add(ReviewSessionMenuAction.END)
@@ -212,7 +219,43 @@ class ReviewSessionController(
     private var beforeDraftAnswer: Pair<String, Instant?>? = null
     /** Review in two steps: the groups asked before the answer, under the question. */
     private val beforePanel = ReviewBeforePanel(activity, binding, { store.originIdentity() }, { reopenBeforeStep() },
-        onDraftChanged = ::keepBeforeStep) { onTagPhasesChanged() }
+        onDraftChanged = ::beforeStepEdited, onNoteFocusLost = ::flushBeforeStep) { onTagPhasesChanged() }
+    /**
+     * The before step shared live with the user's other devices through the server, without Sync
+     * (protocol/review-drafts.md): picks and the note are written as they are made, and what another
+     * device picks or types for the card shown appears here at once.
+     */
+    private val reviewDrafts: ReviewDraftSync = ReviewDraftSync.create(
+        activity,
+        cards = { serverCardId -> store.storedCardId(serverCardId)?.let { it to store.lastAnsweredAt(it) } },
+        kept = object : ReviewDraftSync.KeptSteps {
+            override fun keep(cardId: String, content: ReviewDraftContent, basedOn: Instant?) {
+                // What stays on this phone (when the answer was shown here) stays with a step of the same answer.
+                val existing = beforeDrafts.peek(cardId)
+                    ?.takeIf { ReviewDrafts.basis(it.answeredAt, basedOn) != ReviewDrafts.Basis.EARLIER }
+                beforeDrafts.put(cardId, ReviewBeforeDrafts.Draft(content.tags, content.note, existing?.answerShownAt,
+                    existing?.reopened == true, basedOn))
+            }
+
+            override fun forget(cardId: String) = beforeDrafts.remove(cardId)
+        },
+        keepTags = ::beforeStepTags,
+    ).also { sync ->
+        sync.listener = object : ReviewDraftSync.Listener {
+            override fun applyShown(cardId: String, content: ReviewDraftContent, noteReplaced: Boolean) =
+                applySharedBeforeStep(cardId, content, noteReplaced)
+
+            override fun raiseBasedOn(cardId: String, basedOn: Instant) {
+                if (beforeDraftAnswer?.first != cardId) return
+                beforeDraftAnswer = cardId to basedOn
+                keepBeforeStep()
+            }
+
+            override fun forgetShown(cardId: String, answered: Boolean) = forgetSharedBeforeStep(cardId, answered)
+        }
+    }
+    /** The card shown was answered on another device: the Sync started for it moves the review on. */
+    private var answeredElsewhere: String? = null
     /** The agent recall prediction service; null when this build has none (nothing is asked). */
     private val recallPredictor by lazy { ReviewRecallPrediction.Config.fromBuild() }
     /** The agent's recall prediction per card: asked once per card shown in the session. */
@@ -240,6 +283,7 @@ class ReviewSessionController(
             field = value
             if (value?.id != previous?.id) feedback.hide()
             if (value == null) agentConversations.hide()
+            if (value == null && previous != null) reviewDrafts.cardHidden()
             // The agent-notes inbox reports the card being studied with each request.
             if (value != null) {
                 com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteInbox.setStudyContext(
@@ -350,7 +394,12 @@ class ReviewSessionController(
         binding.reviewNextButton.setTone(MaterialColors.getColor(binding.reviewNextButton, androidx.appcompat.R.attr.colorPrimary))
         // With no tag selected, Next records an answer without tags.
         binding.reviewNextButton.setOnClickListener { recordAnswer() }
-
+        // The changes of the other devices are asked for while the reader is in front.
+        activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) = reviewDrafts.resume()
+            override fun onStop(owner: LifecycleOwner) = reviewDrafts.pause()
+            override fun onDestroy(owner: LifecycleOwner) = reviewDrafts.close()
+        })
     }
 
     fun saveState(state: Bundle) {
@@ -409,6 +458,7 @@ class ReviewSessionController(
         agentConversations.refresh()
         // The Sync may have brought a layout that asks other groups before the answer.
         refreshBeforeStep()
+        moveOnIfAnsweredElsewhere()
     }
 
     fun onDocumentReset() {
@@ -649,7 +699,12 @@ class ReviewSessionController(
             sessionTagOrder = tagOrder
         }
         // Notes typed for this card stay while it is shown again (e.g. after a reload).
-        beforeDraftAnswer = kept?.let { card.id to it.answeredAt }
+        // A step another device began after an answer this phone has not synced belongs to that answer.
+        beforeDraftAnswer = kept?.let { state ->
+            card.id to (state.draft?.answeredAt?.takeIf { ReviewDrafts.basis(it, state.answeredAt) == ReviewDrafts.Basis.LATER }
+                ?: state.answeredAt)
+        }
+        if (answeredElsewhere != card.id) answeredElsewhere = null
         var keptLocked = false
         if (restored != null) answerDraft = ReviewAnswerDraft.restored(card.id, restored.draft)
         else if (answerDraft.cardId != card.id) answerDraft = ReviewAnswerDraft(card.id).also { draft ->
@@ -663,6 +718,7 @@ class ReviewSessionController(
         if (keptLocked) selectedTags = ReviewAnswerPhases.startAtPrediction(selectedTags, answerDraft.beforeTags, groups, mapping)
         beforePanel.show(answerDraft)
         keepBeforeStep()
+        shareShownCard()
         requestRecallPrediction(card)
         showRecallPrediction()
         updateIntervalButton()
@@ -958,6 +1014,7 @@ class ReviewSessionController(
         beforePanel.show(draft)
         showRecallPrediction()
         keepBeforeStep()
+        flushBeforeStep()
     }
 
     /**
@@ -972,11 +1029,124 @@ class ReviewSessionController(
         beforeDrafts.put(cardId, ReviewBeforeDrafts.of(draft, answeredAt))
     }
 
+    /** A pick or ([noteEdit]) a keystroke in the before note: kept here, and shared with the other devices. */
+    private fun beforeStepEdited(noteEdit: Boolean) {
+        keepBeforeStep()
+        val card = currentCard ?: return
+        val draft = answerDraft
+        if (draft.cardId != card.id || !draft.beforeShown || beforeDraftAnswer?.first != card.id) return
+        reviewDrafts.localChanged(card.id, sharedBeforeContent(draft), noteEdit)
+    }
+
+    /** The note lost focus, Reveal, Next: a before-note edit not shared yet goes now. */
+    private fun flushBeforeStep() {
+        currentCard?.let { reviewDrafts.flush(it.id) }
+    }
+
+    /** The before step as the other devices get it: tag names (merged ones as they became) and the note. */
+    private fun sharedBeforeContent(draft: ReviewAnswerDraft): ReviewDraftContent {
+        val mapping = ReviewTagMerges.mapping()
+        return ReviewDraftContent(draft.beforeTags.mapNotNull { ReviewTagGroups.canonicalTag(it, mapping) }.distinct(),
+            draft.note(ReviewGroupNotes.BEFORE_NOTE_KEY))
+    }
+
+    /** Of another device's picks, the steps of the groups asked before the answer here (protocol §1). */
+    private fun beforeStepTags(tags: List<String>): List<String> {
+        val mapping = ReviewTagMerges.mapping()
+        val groups = ReviewAnswerPhases.beforeGroups(ReviewTagGroups.resolved(ReviewTagGroups.groups(), mapping)).filter { it.isScale }
+        return ReviewTagScales.onlySteps(tags, groups, mapping).mapNotNull { ReviewTagGroups.canonicalTag(it, mapping) }.distinct()
+    }
+
+    /** Tells the shared before step which card is shown, with its step when it has one. */
+    private fun shareShownCard() {
+        val card = currentCard ?: return
+        val draft = answerDraft.takeIf { it.cardId == card.id }
+        val answer = beforeDraftAnswer?.takeIf { it.first == card.id }
+        val withStep = draft != null && draft.beforeShown && answer != null
+        reviewDrafts.cardShown(card.id, answer?.second, draft?.let(::sharedBeforeContent) ?: ReviewDraftContent.EMPTY, withStep)
+    }
+
+    /**
+     * Another device changed the before step of the card shown: the sliders move, the note is
+     * replaced ([noteReplaced]; not while an edit typed here is not shared yet), the summary line
+     * follows, and the step is kept as for a pick made here.
+     */
+    private fun applySharedBeforeStep(cardId: String, content: ReviewDraftContent, noteReplaced: Boolean) {
+        val draft = answerDraft
+        if (currentCard?.id != cardId || draft.cardId != cardId) return
+        draft.beforeTags = content.tags
+        if (noteReplaced) draft.setNote(ReviewGroupNotes.BEFORE_NOTE_KEY, content.note)
+        if (!editingRegion) beforePanel.showContent(draft, replaceNote = noteReplaced)
+        keepBeforeStep()
+        android.util.Log.i(TAG, "review card=$cardId before step changed on another device")
+    }
+
+    /**
+     * The before step of [cardId] was cleared on another device, or ([answered]) the card was
+     * answered there: the step is forgotten and, answered, a Sync brings that answer (about 10 s
+     * later, so it reached the server first) and the review moves on.
+     */
+    private fun forgetSharedBeforeStep(cardId: String, answered: Boolean) {
+        val draft = answerDraft
+        if (currentCard?.id == cardId && draft.cardId == cardId) {
+            draft.beforeTags = emptyList()
+            draft.setNote(ReviewGroupNotes.BEFORE_NOTE_KEY, "")
+            if (!editingRegion) beforePanel.showContent(draft, replaceNote = true)
+        }
+        beforeDrafts.remove(cardId)
+        android.util.Log.i(TAG, "review card=$cardId before step ${if (answered) "answered" else "cleared"} on another device")
+        if (answered) {
+            answeredElsewhere = cardId
+            ReviewDraftSync.startSyncSoon(activity)
+        }
+    }
+
+    /**
+     * After a Sync: the card shown was answered on another device and the Sync brought that answer,
+     * so the review goes on to the next card. Not while the answer is shown here (the user is giving
+     * an answer of their own) or another action runs.
+     */
+    private fun moveOnIfAnsweredElsewhere() {
+        val card = currentCard ?: return
+        if (answeredElsewhere != card.id) return
+        val shownFor = beforeDraftAnswer?.takeIf { it.first == card.id }?.second
+        activity.lifecycleScope.launch {
+            val last = withContext(Dispatchers.IO) { store.lastAnsweredAt(card.id) }
+            if (currentCard?.id != card.id || answeredElsewhere != card.id) return@launch
+            // The Sync did not bring it yet: the next one may.
+            if (last == null || ReviewDrafts.basis(last, shownFor) != ReviewDrafts.Basis.LATER) return@launch
+            answeredElsewhere = null
+            if (operationInFlight || editingRegion || answerVisible || cardDialog != null || tagSheetOpening) return@launch
+            android.util.Log.i(TAG, "review card=${card.id} answered on another device: next card")
+            AppSnackbar.make(binding.root, R.string.review_answered_elsewhere, Snackbar.LENGTH_LONG).show()
+            val requestedDocumentUri = document.uri
+            val requestToken = requestGate.begin()
+            openRequestJob?.cancel()
+            openRequestJob = null
+            answerDraft = ReviewAnswerDraft()
+            beforeDrafts.remove(card.id)
+            clearMasks()
+            currentCard = null
+            if (finishAfterReviewBrowserRating(isSingleCardSession())) {
+                showCompletion()
+                return@launch
+            }
+            operationInFlight = true
+            updateNavigationActions()
+            val queue = reviewQueue()
+            val next = withContext(Dispatchers.IO) { firstDueCard(queue) }
+            if (!requestGate.isCurrent(requestToken) || document.uri != requestedDocumentUri) return@launch
+            operationInFlight = false
+            if (next == null) showCompletion() else openCard(next.first, next.second)
+        }
+    }
+
     /** "Ask" changed in the before panel: it shows the new layout, and a new recall group is asked for. */
     private fun onTagPhasesChanged() {
         val card = currentCard ?: return
         if (answerDraft.cardId != card.id || editingRegion) return
         beforePanel.show(answerDraft)
+        shareShownCard()
         requestRecallPrediction(card)
         showRecallPrediction()
     }
@@ -986,6 +1156,7 @@ class ReviewSessionController(
         val card = currentCard ?: return
         if (answerDraft.cardId != card.id || editingRegion) return
         if (!beforePanel.showIfChanged(answerDraft)) return
+        shareShownCard()
         requestRecallPrediction(card)
         showRecallPrediction()
     }
@@ -1044,6 +1215,7 @@ class ReviewSessionController(
      */
     private fun recordAnswer() {
         val card = currentCard ?: return
+        flushBeforeStep()
         val draft = answerDraft
         val twoSteps = draft.cardId == card.id && draft.beforeShown
         val groups = ReviewTagGroups.groups()
@@ -1097,7 +1269,6 @@ class ReviewSessionController(
         if (operationInFlight || editingRegion) return
         val card = currentCard
         PopupMenu(activity, anchor).apply {
-            val conversationCount = agentConversations.conversations.size
             // Items are added in menu order ([reviewSessionMenuActions]).
             reviewSessionMenuActions(card != null, answerVisible, canReopenBeforeStep(),
                 followProject = card != null && reviewCanFollowProject(card)).forEach { action ->
@@ -1110,18 +1281,14 @@ class ReviewSessionController(
                     // Physical studying (Mentra photos) is study mode's prompt now: Home ⋮ > Study mode.
                     ReviewSessionMenuAction.COPY_FOR_AGENT -> menu.add(0, action.id, 0, R.string.copy_document_for_agent)
                     ReviewSessionMenuAction.EDIT -> menu.add(0, action.id, 0, R.string.review_edit)
-                    ReviewSessionMenuAction.AGENT_CONVERSATIONS -> menu.add(0, action.id, 0,
-                        activity.getString(R.string.agent_conversations_group, conversationCount))
                     ReviewSessionMenuAction.SKIP -> menu.add(0, action.id, 0, R.string.review_skip)
                     ReviewSessionMenuAction.FLIP -> menu.add(0, action.id, 0, if (maskFlipped) R.string.review_unflip else R.string.review_flip)
                     ReviewSessionMenuAction.UNDO -> menu.add(0, action.id, 0, R.string.review_undo)
-                    ReviewSessionMenuAction.HIDE_AGAIN -> menu.add(0, action.id, 0, R.string.review_hide_again)
                     ReviewSessionMenuAction.BACK_TO_BEFORE -> menu.add(0, action.id, 0, R.string.review_back_to_before)
                     ReviewSessionMenuAction.RETIRE -> menu.add(0, action.id, 0, R.string.review_card_retire_menu)
                     ReviewSessionMenuAction.DELETE -> menu.add(0, action.id, 0, R.string.review_card_delete_menu)
                     ReviewSessionMenuAction.END -> menu.add(0, action.id, 0, R.string.review_action_end)
                 }
-                if (action == ReviewSessionMenuAction.AGENT_CONVERSATIONS) item.isEnabled = conversationCount > 0
                 if (action == ReviewSessionMenuAction.UNDO) item.isEnabled = history.canUndo
             }
             setOnMenuItemClickListener { item ->
@@ -1130,12 +1297,10 @@ class ReviewSessionController(
                     7 -> focusReview()
                     5 -> card?.let { activity.startActivity(ReviewCardDetailsActivity.intent(activity, it.id)) }
                     13 -> card?.let { copyForAgent(it) }
-                    14 -> agentConversations.showList()
                     1 -> card?.let { editCard(it) }
                     12 -> showSkipMenu()
                     17 -> flip()
                     3 -> undoPrevious()
-                    6 -> hideAgain()
                     16 -> reopenBeforeStep()
                     15 -> card?.let { retire(it) }
                     18 -> card?.let { changeKind(it, reviewSwappedKind(it)) }
@@ -1165,6 +1330,7 @@ class ReviewSessionController(
         val agentTemplate = preferences.getAgentPromptTemplate(AgentPromptTemplates.Kind.AGENT)
         val withAnswerText = AgentPromptTemplates.usesPlaceholder(agentTemplate, "answer_text")
         val displayed = feedback.displayed()
+        val currentReview = currentReviewForAgent(card)
         activity.lifecycleScope.launch {
             val text = withContext(Dispatchers.IO) {
                 val passages = runCatching { cardSourcePassages(card) }
@@ -1175,11 +1341,47 @@ class ReviewSessionController(
                     .onFailure { android.util.Log.w("ReviewSession", "Could not read the card's feedback", it) }
                     .getOrDefault("")
                 val fields = reviewCardPromptFields(documentFields, card.id, card.question, "",
-                    pages.ifEmpty { listOfNotNull(card.pdfPage) }, passages, pdfText, answerFeedback)
+                    pages.ifEmpty { listOfNotNull(card.pdfPage) }, passages, pdfText, answerFeedback, currentReview)
                 AgentPromptTemplates.renderForCard(fields, agentTemplate)
             }
             copyAgentText(activity, text)
         }
+    }
+
+    /**
+     * Copy for agent's "Current review" lines for [card]: the before step (its picks and note) once it
+     * was shown, and the review bar (tags by group, interval, notes) once the answer shows.
+     */
+    private fun currentReviewForAgent(card: ReviewCard): String {
+        val draft = answerDraft.takeIf { it.cardId == card.id }
+        val mapping = ReviewTagMerges.mapping()
+        val groups = ReviewTagGroups.resolved(ReviewTagGroups.groups(), mapping)
+        fun canonical(tag: String) = ReviewTagGroups.canonicalTag(tag, mapping) ?: tag
+        val before = draft?.takeIf { it.beforeShown }?.let {
+            com.gitlab.mudlej.MjPdfReader.data.review.ReviewTagScales.summaryTags(it.beforeTags, ReviewAnswerPhases.beforeGroups(groups), mapping)
+                .map { tag -> reviewTagLabel(activity, tag) } to it.note(ReviewGroupNotes.BEFORE_NOTE_KEY)
+        }
+        val after = if (!answerVisible) null else {
+            val chosen = selectedTags.mapTo(linkedSetOf(), ::canonical)
+            val listed = hashSetOf<String>()
+            val byGroup = groups.mapNotNull { group ->
+                (group.scale.orEmpty() + group.tags).filter { it in chosen && listed.add(it) }
+                    .takeIf { it.isNotEmpty() }?.let { tags -> group.name to tags.map { reviewTagLabel(activity, it) } }
+            }
+            val notes = draft?.recordedNotes().orEmpty() - ReviewGroupNotes.BEFORE_NOTE_KEY
+            val context = draft?.recordedContextNotes().orEmpty().map { (scope, note) ->
+                val name = when (scope) {
+                    com.gitlab.mudlej.MjPdfReader.data.review.ReviewContextNotes.Scope.SECTION -> "Section note"
+                    com.gitlab.mudlej.MjPdfReader.data.review.ReviewContextNotes.Scope.PAGE -> "Page note"
+                    com.gitlab.mudlej.MjPdfReader.data.review.ReviewContextNotes.Scope.DOCUMENT -> "Document note"
+                }
+                val where = note.label.trim().takeIf(String::isNotEmpty)?.let { " ($it)" }.orEmpty()
+                "$name$where: ${note.text.ifEmpty { "(cleared)" }}"
+            }
+            ReviewCurrentAnswer(byGroup, chosen.filter { it !in listed }.map { reviewTagLabel(activity, it) }, ReviewTagGroups.OTHER_NAME,
+                "Again in: ${suggestedInterval.label(activity)}", ReviewGroupNotes.lines(notes, groups), context)
+        }
+        return reviewCardCurrentReview(before, after)
     }
 
     /** The PDF text in the card's answer areas, from the reader's PDF or the Library's when it is the card's version. */
@@ -1671,7 +1873,9 @@ class ReviewSessionController(
     private fun showIntervalPicker() {
         val card = currentCard ?: return
         if (operationInFlight || editingRegion || !answerRevealed) return
-        val dialog = createReviewIntervalDialog(activity, suggestedInterval) { interval ->
+        // A project card comes back within a week: the picker offers no longer interval.
+        val maxInterval = if (card.isProjectCard) com.gitlab.mudlej.MjPdfReader.data.review.ReviewKinds.PROJECT_MAX_INTERVAL else null
+        val dialog = createReviewIntervalDialog(activity, suggestedInterval, maxInterval = maxInterval) { interval ->
             if (currentCard?.id != card.id) return@createReviewIntervalDialog
             suggestedInterval = interval
             updateIntervalButton()
@@ -1816,7 +2020,11 @@ class ReviewSessionController(
             answerDraft = ReviewAnswerDraft()
             // Its answer is recorded (or the card deleted): the before step kept for it is done with. A
             // skip or a retirement records no answer, so the card comes back with its before step.
-            if (!skip && !retire) beforeDrafts.remove(card.id)
+            if (!skip && !retire) {
+                beforeDrafts.remove(card.id)
+                // The other devices hear of it at once (protocol/review-drafts.md §4.1).
+                if (rating == ReviewRating.DELETE) reviewDrafts.cleared(card.id) else reviewDrafts.answered(card.id)
+            }
             ThoughtsSyncScheduler.enqueueBackground(activity.applicationContext)
             if (rating == ReviewRating.DELETE) history.discardDeletedCard(card.id)
             else if (retire) {
@@ -1831,17 +2039,8 @@ class ReviewSessionController(
                 activity.finish()
                 return@launch
             }
-            val queuePdfStem = activity.intent.getStringExtra(HomeActivity.EXTRA_REVIEW_PDF_STEM)
-            // A session started from Study or Projects offers only that entry's cards (review-card-kinds section 7).
-            val queueKind = activity.intent.getStringExtra(HomeActivity.EXTRA_REVIEW_KIND).takeIf { queuePdfStem == null }
-            val queueProject = activity.intent.getStringExtra(HomeActivity.EXTRA_REVIEW_PROJECT_ID).takeIf { queuePdfStem == null }
-            val next = withContext(Dispatchers.IO) {
-                val index = sourceIndex.snapshot()
-                val canonical = if (index.libraryAvailable && index.generationCurrent) index.libraryPdfSha256ByFilename else null
-                store.dueCards(pdfStem = queuePdfStem, canonicalPdfSha256ByFilename = canonical, kind = queueKind,
-                    projectId = queueProject).firstOrNull()
-                    ?.let { card -> card to store.reviewPdfFile(card)?.takeIf { it.isFile } }
-            }
+            val queue = reviewQueue()
+            val next = withContext(Dispatchers.IO) { firstDueCard(queue) }
             if (!requestGate.isCurrent(requestToken) || document.uri != requestedDocumentUri) {
                 return@launch
             }
@@ -1852,6 +2051,26 @@ class ReviewSessionController(
             }
             openCard(next.first, next.second)
         }
+    }
+
+    /** The cards the session offers: one PDF's, or one kind's or project's when started from Study or Projects. */
+    private data class ReviewQueue(val pdfStem: String?, val kind: String?, val projectId: String?)
+
+    private fun reviewQueue(): ReviewQueue {
+        val queuePdfStem = activity.intent.getStringExtra(HomeActivity.EXTRA_REVIEW_PDF_STEM)
+        // A session started from Study or Projects offers only that entry's cards (review-card-kinds section 7).
+        val queueKind = activity.intent.getStringExtra(HomeActivity.EXTRA_REVIEW_KIND).takeIf { queuePdfStem == null }
+        val queueProject = activity.intent.getStringExtra(HomeActivity.EXTRA_REVIEW_PROJECT_ID).takeIf { queuePdfStem == null }
+        return ReviewQueue(queuePdfStem, queueKind, queueProject)
+    }
+
+    /** The first due card of [queue] with its PDF (null when the PDF is missing); null when none is due. Off the main thread. */
+    private fun firstDueCard(queue: ReviewQueue): Pair<ReviewCard, File?>? {
+        val index = sourceIndex.snapshot()
+        val canonical = if (index.libraryAvailable && index.generationCurrent) index.libraryPdfSha256ByFilename else null
+        return store.dueCards(pdfStem = queue.pdfStem, canonicalPdfSha256ByFilename = canonical, kind = queue.kind,
+            projectId = queue.projectId).firstOrNull()
+            ?.let { card -> card to store.reviewPdfFile(card)?.takeIf { it.isFile } }
     }
 
     private fun undoPrevious() {

@@ -2,6 +2,7 @@
 
 package com.gitlab.mudlej.MjPdfReader.data.review
 
+import com.gitlab.mudlej.MjPdfReader.data.annotation.sharedAuthorUsername
 import com.gitlab.mudlej.MjPdfReader.data.sync.ThoughtsLocalStore
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
@@ -37,6 +38,8 @@ object ReviewCardFeedback {
     const val CONTEXT_LENGTH = 32
     const val VIEW_PDF = "pdf"
     const val VIEW_HTML = "html"
+    /** Document feedback made in an HTML attachment page (document-feedback.md §8); never card feedback. */
+    const val VIEW_HTML_ATTACHMENT = "html_attachment"
     private val IMMUTABLE_FIELDS = listOf("card_id", "anchor", "created_at", "created_origin_id")
 
     enum class Polarity(val wire: String) {
@@ -77,9 +80,34 @@ object ReviewCardFeedback {
         val segmentContentSha256: String? = null,
         /** The HTML edition the passage was selected in (view "html"); its regions may be empty. */
         val htmlEditionSha256: String? = null,
+        /**
+         * Document feedback made in an HTML attachment page (document-feedback.md §8, view
+         * "html_attachment"): the page and its `location.hash`; [regions] are then empty and
+         * [documentId] / [pdfSha256] name the document and the PDF that linked the page.
+         */
+        val htmlAttachment: HtmlAttachmentPlace? = null,
     ) {
-        val view: String get() = if (htmlEditionSha256 != null) VIEW_HTML else VIEW_PDF
+        val view: String get() = when {
+            htmlAttachment != null -> VIEW_HTML_ATTACHMENT
+            htmlEditionSha256 != null -> VIEW_HTML
+            else -> VIEW_PDF
+        }
     }
+
+    /**
+     * Where a passage of an HTML attachment page was marked (document-feedback.md §8): the page's
+     * logical [path], the [sha256] of the page as stored (for a live page, its stub) and [hash],
+     * the page's `location.hash` then ("" for none). On a live page also [live], the load of the page
+     * it was marked on (html-live-pages.md §2.1, `anchor.live`), when one had finished.
+     */
+    data class HtmlAttachmentPlace(val path: String, val sha256: String, val hash: String, val live: LiveLoad? = null)
+
+    /**
+     * The load of a live page a passage was marked on (html-live-pages.md §2.1, `anchor.live`): the
+     * live page's [address] and [loadedAt], when that load finished (RFC 3339 UTC with milliseconds,
+     * as [timestamp] writes it). Each load is a version of the page (document-feedback.md §9).
+     */
+    data class LiveLoad(val address: String, val loadedAt: String)
 
     class Feedback internal constructor(val payload: JsonObject) {
         val id: String get() = payload.string("feedback_id")
@@ -98,12 +126,19 @@ object ReviewCardFeedback {
         val strokes: List<FloatArray> by lazy { DocumentFeedback.strokesOf(payload) }
         /** Where a text box's text is on its page (document-feedback.md §11); null if it has no valid one. */
         val textBox: DocumentFeedback.TextBox? by lazy { DocumentFeedback.textBoxOf(payload) }
+        /** Pictures added to the comment (document-feedback.md §12), oldest first; empty if it has none. */
+        val pictures: List<DocumentFeedback.Picture> by lazy { DocumentFeedback.picturesOf(payload).orEmpty() }
         val resolvedAt: String? get() = payload.string("resolved_at").takeIf(String::isNotEmpty)
         val revision: Long get() = payload.get("revision")?.takeIf { it.isNumber() }?.asLong ?: 1L
         val createdAt: String get() = payload.string("created_at")
         val updatedAt: String get() = payload.string("updated_at")
         val createdOriginId: String get() = payload.string("created_origin_id")
         val originId: String get() = payload.string("origin_id")
+        /**
+         * The other person of a shared Project who wrote it (the server-set `shared_author.username`,
+         * project-links.md §15.5), or null for a record of this Library's own. Writes keep the field.
+         */
+        val sharedAuthor: String? get() = sharedAuthorUsername(payload).takeIf(String::isNotEmpty)
         val deleted: Boolean get() = payload.get("deleted")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean == true
         private val anchor: JsonObject? get() = payload.obj("anchor")
         private val quote: JsonObject? get() = anchor?.obj("quote")
@@ -118,6 +153,24 @@ object ReviewCardFeedback {
         /** Where the passage was selected: "pdf" (default) or "html". */
         val view: String get() = payload.string("view").ifEmpty { VIEW_PDF }
         val htmlEditionSha256: String? get() = payload.string("html_edition_sha256").takeIf(String::isNotEmpty)
+        /** Made in an HTML attachment page (document-feedback.md §8): never drawn on the PDF. */
+        val isInHtmlAttachment: Boolean get() = view == VIEW_HTML_ATTACHMENT
+        private val htmlAttachment: JsonObject? get() = anchor?.obj("html_attachment")
+        /** The HTML attachment page's logical path (§8), or null for feedback on the PDF. */
+        val htmlAttachmentPath: String? get() = htmlAttachment?.string("path")?.takeIf(String::isNotEmpty)
+        /** The SHA-256 of the HTML attachment page as it was stored when the passage was marked (§8). */
+        val htmlAttachmentSha256: String? get() = htmlAttachment?.string("sha256")?.takeIf(String::isNotEmpty)
+        /** The page's `location.hash` when the passage was marked (§8 `page_state.hash`); "" for none. */
+        val pageHash: String get() = anchor?.obj("page_state")?.string("hash").orEmpty()
+        private val live: JsonObject? get() = anchor?.obj("live")
+        /** The live page's address it was marked on (html-live-pages.md §2.1 `anchor.live.address`), or null. */
+        val liveAddress: String? get() = live?.string("address")?.takeIf(String::isNotEmpty)
+        /**
+         * When the load of the live page it was marked on finished (html-live-pages.md §2.1
+         * `anchor.live.loaded_at`), or null: feedback on the PDF, in an embedded page, or on a live page
+         * from before loads were recorded.
+         */
+        val liveLoadedAt: String? get() = live?.string("loaded_at")?.takeIf(String::isNotEmpty)
         val regions: List<Region> get() = pdf?.get("regions")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { value ->
             val region = value.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
             val page = region.get("page")?.takeIf { it.isNumber() }?.asInt ?: return@mapNotNull null
@@ -211,11 +264,25 @@ object ReviewCardFeedback {
             })
             anchor.segmentId?.let { addProperty("segment_id", it) }
             anchor.segmentContentSha256?.let { addProperty("segment_content_sha256", it) }
+            anchor.htmlAttachment?.let { place ->
+                add("html_attachment", JsonObject().apply {
+                    addProperty("path", place.path)
+                    addProperty("sha256", place.sha256)
+                })
+                add("page_state", JsonObject().apply { addProperty("hash", place.hash) })
+                place.live?.let { load ->
+                    add("live", JsonObject().apply {
+                        addProperty("address", load.address)
+                        addProperty("loaded_at", load.loadedAt)
+                    })
+                }
+            }
         })
         anchor.htmlEditionSha256?.let {
             addProperty("view", VIEW_HTML)
             addProperty("html_edition_sha256", it)
         }
+        if (anchor.htmlAttachment != null) addProperty("view", VIEW_HTML_ATTACHMENT)
         addProperty("revision", 1)
         addProperty("created_at", timestamp)
         addProperty("updated_at", timestamp)
@@ -234,13 +301,41 @@ object ReviewCardFeedback {
         !validUuid4(anchor.documentId) -> "The document has no Library identity."
         !anchor.pdfSha256.matches(SHA256) -> "The PDF version is unknown."
         anchor.htmlEditionSha256 != null && !anchor.htmlEditionSha256.matches(SHA256) -> "The HTML edition is unknown."
-        (anchor.regions.isEmpty() && anchor.htmlEditionSha256 == null) || anchor.regions.size > 200 -> "The selection has no usable area."
+        anchor.htmlAttachment != null && anchor.htmlEditionSha256 != null -> "The passage is in one view only."
+        anchor.htmlAttachment != null && htmlAttachmentProblem(anchor.htmlAttachment) != null ->
+            htmlAttachmentProblem(anchor.htmlAttachment)
+        // An HTML attachment page has no PDF geometry: the quote and the page state are its anchor.
+        anchor.htmlAttachment != null && anchor.regions.isNotEmpty() -> "A passage of an HTML page has no area on the PDF."
+        (anchor.regions.isEmpty() && anchor.htmlEditionSha256 == null && anchor.htmlAttachment == null) ||
+            anchor.regions.size > 200 -> "The selection has no usable area."
         anchor.regions.any { it.page < 1 || it.left > it.right || it.top > it.bottom ||
             listOf(it.left, it.top, it.right, it.bottom).any { v -> !v.isFinite() || v < 0.0 || v > 1.0 } } ->
             "The selection has no usable area."
         anchor.prefix.length > 200 || anchor.suffix.length > 200 -> "The context is too long."
         anchor.segmentId != null && anchor.segmentId.length !in 1..64 -> "The source segment is invalid."
         anchor.segmentContentSha256 != null && !anchor.segmentContentSha256.matches(SHA256) -> "The source segment is invalid."
+        else -> null
+    }
+
+    /** Why [place] would be refused (document-feedback.md §8), or null when it is valid. */
+    private fun htmlAttachmentProblem(place: HtmlAttachmentPlace): String? = when {
+        place.path.isBlank() || place.path.length > MAX_HTML_PATH_LENGTH || place.path.any { it.code < 32 || it.code == 127 } ->
+            "The HTML page is unknown."
+        !place.sha256.matches(SHA256) -> "The HTML page's version is unknown."
+        place.hash.isNotEmpty() && (!place.hash.startsWith('#') || place.hash.length > MAX_PAGE_HASH_LENGTH ||
+            place.hash.any { it.code < 32 || it.code == 127 }) -> "The page state is invalid."
+        place.live != null && liveLoadProblem(place.live) != null -> liveLoadProblem(place.live)
+        else -> null
+    }
+
+    /** Why [load] would be refused (html-live-pages.md §2.1 `anchor.live`), or null when it is valid. */
+    private fun liveLoadProblem(load: LiveLoad): String? = when {
+        load.address.isEmpty() || load.address.length > MAX_LIVE_ADDRESS_LENGTH ||
+            load.address.any { it.isWhitespace() || it.code < 32 || it.code == 127 } ||
+            !(load.address.startsWith("http://", ignoreCase = true) || load.address.startsWith("https://", ignoreCase = true)) ->
+            "The live page's address is invalid."
+        !load.loadedAt.matches(TIMESTAMP_PATTERN) || runCatching { Instant.parse(load.loadedAt) }.isFailure ->
+            "The live page's load time is invalid."
         else -> null
     }
 
@@ -267,6 +362,14 @@ object ReviewCardFeedback {
     }
 
     private val TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
+    /** `anchor.html_attachment.path` as the server takes it (document-feedback.md §8). */
+    private const val MAX_HTML_PATH_LENGTH = 1024
+    /** `page_state.hash` as HTML attachment anchors keep it. */
+    private const val MAX_PAGE_HASH_LENGTH = 512
+    /** A live page's address (html-live-pages.md §1). */
+    private const val MAX_LIVE_ADDRESS_LENGTH = 2048
+    /** [timestamp]'s form: RFC 3339 UTC with milliseconds. */
+    private val TIMESTAMP_PATTERN = Regex("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z")
     private val SHA256 = Regex("[0-9a-f]{64}")
 
     fun timestamp(instant: Instant): String = TIMESTAMP.format(instant)
@@ -320,6 +423,7 @@ object ReviewCardFeedback {
         version: ReviewVersionStamp? = null,
     ): Feedback {
         require(cardId.isNotBlank() && cardId.length <= 128) { "The card has no identity." }
+        require(anchor.htmlAttachment == null) { "Feedback in an HTML page is document feedback." }
         anchorProblem(anchor)?.let { throw IllegalArgumentException(it) }
         val id = UUID.randomUUID().toString()
         val time = timestamp(now.truncatedTo(java.time.temporal.ChronoUnit.MILLIS))
@@ -408,6 +512,7 @@ object ReviewCardFeedback {
         val entries = load()
         val entry = requireNotNull(entries[id]) { "No such feedback" }
         require(!entry.feedback.deleted) { "This feedback was deleted." }
+        require(anchor.htmlAttachment == null) { "Feedback in an HTML page is document feedback." }
         anchorProblem(anchor)?.let { throw IllegalArgumentException(it) }
         val newId = UUID.randomUUID().toString()
         val time = timestamp(now.truncatedTo(java.time.temporal.ChronoUnit.MILLIS))

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written for Thoughts. License is GPLv3. An agent notes row: tinted while the note is picked (activated); the ripple is the row's foreground. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_activated="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/agent_note_row_selected" />
+        </shape>
+    </item>
+    <item android:drawable="@android:color/transparent" />
+</selector>

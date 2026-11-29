@@ -5,7 +5,6 @@ package com.gitlab.mudlej.MjPdfReader.ui.html
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
-import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -14,7 +13,6 @@ import android.util.Log
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
-import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -230,34 +228,27 @@ class HtmlEditionView(context: Context) : WebView(context) {
     override fun startActionMode(callback: ActionMode.Callback?): ActionMode? =
         super.startActionMode(callback?.let(::wrap))
 
+    /** The selection's actions as an icon row ([PageSelectionBar]) while a selection of the page's text shows. */
+    private var selectionCallback: PageSelectionCallback? = null
+
+    /** Tests: whether the selection's icon row is on screen. */
+    internal val selectionBarShowing: Boolean get() = selectionCallback?.barShowing == true
+
     private fun wrap(original: ActionMode.Callback): ActionMode.Callback {
         val menu = selectionMenu ?: return original
-        return object : ActionMode.Callback2() {
-            override fun onCreateActionMode(mode: ActionMode, items: Menu): Boolean {
-                original.onCreateActionMode(mode, items)
-                items.clear()
-                menu.populate(items)
-                return true
-            }
-            override fun onPrepareActionMode(mode: ActionMode, items: Menu): Boolean {
-                original.onPrepareActionMode(mode, items)
-                items.clear()
-                menu.populate(items)
-                return true
-            }
-            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-                if (menu.onItem(item)) {
-                    mode.finish()
-                    return true
-                }
-                return original.onActionItemClicked(mode, item)
-            }
-            override fun onDestroyActionMode(mode: ActionMode) = original.onDestroyActionMode(mode)
-            override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
-                if (original is ActionMode.Callback2) original.onGetContentRect(mode, view, outRect)
-                else super.onGetContentRect(mode, view, outRect)
-            }
-        }
+        return PageSelectionCallback(this, original, menu::populate) { mode, item ->
+            menu.onItem(item).also { handled -> if (handled) mode.finish() }
+        }.also { selectionCallback = it }
+    }
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        selectionCallback?.onHostTouch(event)
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        selectionCallback?.onHostScrolled()
     }
 
     override fun destroy() {

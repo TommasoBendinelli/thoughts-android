@@ -362,7 +362,7 @@ class DocumentFeedbackInstrumentedTest {
                 scenario.onActivity {
                     assertEquals("The KL term keeps", binding.pdfView.selectedText)
                     assertEquals(View.GONE, binding.textSelectionCopyButton.visibility)
-                    assertEquals(View.GONE, binding.textSelectionFeedbackDislikeButton.visibility)
+                    assertEquals(View.GONE, binding.textSelectionFeedbackButton.visibility)
                 }
                 assertEquals(emptyList<String>(), drawn())
                 screenshot("11-passage-selected")

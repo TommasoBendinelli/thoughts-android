@@ -18,6 +18,18 @@ class OfflineHtmlServerTest {
         assertNull(HtmlAttachmentLink.parse("thoughts-html:docs-example/tex/a%5cb.html"))
         for (value in listOf("thoughts-html:../secret.html", "thoughts-html:docs-example/tex/support/html/../a.html", "thoughts-html:$path?file=secret", "https://example.com/a.html")) assertNull(HtmlAttachmentLink.parse(value))
     }
+    /** 24 Nov 2026: a Project's default folder has HTML pages too (a prompts page). */
+    @Test fun defaultFolderPagesAreLinks() {
+        val folder = ".thoughts/projects/" + "c".repeat(64) + "/default"
+        val path = "$folder/tex/support/html/prompts.html"
+        assertEquals(path, HtmlAttachmentLink.parse("thoughts-html:$path"))
+        assertTrue(HtmlAttachmentLink.isPath(path))
+        assertFalse(HtmlAttachmentLink.isPath("$folder/prompts.html"))
+        assertFalse(HtmlAttachmentLink.isPath("$folder/tex/.hidden/prompts.html"))
+        assertFalse(HtmlAttachmentLink.isPath(".thoughts/projects/c/default/tex/support/html/prompts.html"))
+        assertFalse(HtmlAttachmentLink.isPath(".thoughts/tex/support/html/prompts.html"))
+        assertNull(HtmlAttachmentLink.parse("thoughts-html:$folder/tex/support/html/../../../x.html"))
+    }
     @Test fun rejectsInvalidUtf8BeforeServing() {
         val file = java.io.File.createTempFile("invalid-html", ".html")
         try {

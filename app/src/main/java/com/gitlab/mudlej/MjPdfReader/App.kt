@@ -38,6 +38,16 @@ class App : Application() {
         private set
 
     override fun onCreate() {
+        if (com.gitlab.mudlej.MjPdfReader.ui.html.LivePageProcess.isCurrent()) {
+            // Live HTML pages run in a process of their own (LivePageActivity): a WebView store of
+            // their own, set before any WebView exists, and none of Thoughts' stores, Sync or workers.
+            com.gitlab.mudlej.MjPdfReader.ui.html.LivePageProcess.onProcessStart(this)
+            DynamicColors.applyToActivitiesIfAvailable(this)
+            super.onCreate()
+            AppCompatDelegate.setDefaultNightMode(PdfThemeController.interfaceNightMode(
+                Preferences(PreferenceManager.getDefaultSharedPreferences(this))))
+            return
+        }
         com.gitlab.mudlej.MjPdfReader.data.StartupTiming.log("application onCreate")
         // Sync downloads use 8 parallel HTTPS connections, but each Network's pool kept only the
         // default 5 idle ones, so every batch redid TLS handshakes. Read when a pool is created.
@@ -157,7 +167,10 @@ class App : Application() {
         super.attachBaseContext(base)
         // Agent API (org.tbend.agent): content://<applicationId>.agent and AgentActivity. Registered
         // here, not in onCreate, because Android publishes AgentProvider before onCreate runs.
-        com.gitlab.mudlej.MjPdfReader.agent.AgentCommands.register(this)
+        // Not in the live HTML page process (LivePageProcess): it has no Thoughts state to report.
+        if (!com.gitlab.mudlej.MjPdfReader.ui.html.LivePageProcess.isCurrent()) {
+            com.gitlab.mudlej.MjPdfReader.agent.AgentCommands.register(this)
+        }
 
         // Without a crash-report endpoint (the default: local.properties leaves AU blank) there is
         // nowhere to send a report, so do not offer to send one; Android's own crash dialog applies.

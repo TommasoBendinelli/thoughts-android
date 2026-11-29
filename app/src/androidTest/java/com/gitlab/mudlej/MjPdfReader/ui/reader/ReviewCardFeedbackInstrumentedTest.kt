@@ -189,8 +189,34 @@ class ReviewCardFeedbackInstrumentedTest {
                     "Unrelated text")
                 scenario.onActivity { assertFalse(controller.feedbackActions.qualifies(inside)) }
 
-                // Reveal → the relocated disliked passage is drawn; the other is "not found".
+                // Reveal.
                 scenario.onActivity { binding.reviewRevealButton.performClick() }
+
+                // Feedback (one button for Like and Dislike, 28 Nov 2026): the editor opens with neither chosen; Done with
+                // text but no choice keeps it open and says so; closing it empty saves nothing.
+                val recordsBefore = ReviewCardFeedback.forCard(id).size
+                fun <T : View> inWindows(viewId: Int): T? = WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull { it.findViewById<T>(viewId) }
+                scenario.onActivity { controller.feedbackActions.give(inside, ReviewFeedbackActions.Action.FEEDBACK) }
+                awaitUi("Feedback editor shown") { inWindows<View>(R.id.reviewFeedbackPolarity)?.isShown == true }
+                scenario.onActivity {
+                    assertEquals(View.NO_ID,
+                        inWindows<com.google.android.material.button.MaterialButtonToggleGroup>(R.id.reviewFeedbackPolarity)!!.checkedButtonId)
+                    inWindows<android.widget.EditText>(R.id.reviewFeedbackComment)!!.setText("Why this term?")
+                    assertTrue(inWindows<View>(android.R.id.button1)!!.performClick())
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity {
+                    assertTrue(inWindows<View>(R.id.reviewFeedbackPolarity)!!.isShown)
+                    assertEquals(context.getString(R.string.review_feedback_choose),
+                        inWindows<com.google.android.material.textfield.TextInputLayout>(R.id.reviewFeedbackCommentLayout)!!.error?.toString())
+                    inWindows<android.widget.EditText>(R.id.reviewFeedbackComment)!!.setText("")
+                    assertTrue(inWindows<View>(android.R.id.button1)!!.performClick())
+                }
+                awaitUi("Feedback editor closed") { inWindows<View>(R.id.reviewFeedbackPolarity)?.isShown != true }
+                instrumentation.waitForIdleSync()
+                assertEquals(recordsBefore, ReviewCardFeedback.forCard(id).size)
+
+                // The relocated disliked passage is drawn; the other is "not found".
                 awaitUi("Feedback drawn after Reveal") { drawn().size == 1 }
                 val highlight = drawn().single()
                 assertFalse(highlight.positive)
@@ -660,7 +686,7 @@ class ReviewCardFeedbackInstrumentedTest {
                 scenario.onActivity {
                     assertEquals("The KL term keeps", binding.pdfView.selectedText)
                     assertEquals(View.VISIBLE, binding.textSelectionCancelPassageButton.visibility)
-                    listOf(binding.textSelectionCopyButton, binding.textSelectionFeedbackLikeButton,
+                    listOf(binding.textSelectionCopyButton, binding.textSelectionFeedbackButton,
                         binding.textSelectionAddReviewButton, binding.textSelectionNoteButton).forEach {
                         assertEquals(View.GONE, it.visibility)
                     }

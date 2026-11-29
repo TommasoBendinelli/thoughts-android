@@ -27,6 +27,7 @@ import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.util.Log
 import android.view.Menu
+import androidx.appcompat.widget.TooltipCompat
 import android.view.MenuItem
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -122,6 +123,8 @@ sealed interface AgentNoteScreenState {
         val comment: String? = null,
         val coverer: AgentNoteCoverer? = null,
         val wake: AgentNoteWake? = null,
+        /** The glasses' picture sent with the reply (Send with picture), shown on request; null without one. */
+        val photo: ByteArray? = null,
     ) : AgentNoteScreenState
 }
 
@@ -455,7 +458,7 @@ class AgentNoteViewModel(application: Application) : AndroidViewModel(applicatio
                         ?.let { mutableAnswer.value = it }
                 }
                 AgentNoteScreenState.Sent(ready, server != null, server?.listening ?: AgentNoteListening.UNKNOWN, comment,
-                    server?.coverer, server?.wake)
+                    server?.coverer, server?.wake, photo?.bytes)
             } catch (error: Exception) {
                 // Rendering or saving failed (memory, disk): nothing was queued; stay on the note.
                 Log.w(AgentNotes.TAG, "agent note reply could not be saved: ${error.javaClass.simpleName}")
@@ -559,9 +562,15 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             insets
         }
         setSupportActionBar(binding.agentNoteToolbar)
-        // Home on the left, the note's title, and the arrows to the previous and next note sent on the right.
+        // One shape always: Home, the notes pager (‹ 41 / 57 ›), Back and Forward where the reader has
+        // them, and the menu. The title is the note's tab, as a document's is.
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         supportActionBar?.setHomeAsUpIndicator(R.drawable.ic_home)
+        supportActionBar?.setDisplayShowTitleEnabled(false)
+        binding.agentNotePrevious.setOnClickListener { step(-1) }
+        binding.agentNoteNext.setOnClickListener { step(1) }
+        TooltipCompat.setTooltipText(binding.agentNotePrevious, getString(R.string.agent_note_previous))
+        TooltipCompat.setTooltipText(binding.agentNoteNext, getString(R.string.agent_note_next))
         if (noteId.isBlank()) {
             finish()
             return
@@ -632,7 +641,7 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
         applyMessageLook()
         binding.agentNoteTools.visibility = View.GONE
         supportActionBar?.title = getString(R.string.agent_note)
-        updateSubtitle()
+        updateHeader()
         AgentNoteNotifier.cancel(this, noteId)
         AgentNoteInbox.opened(noteId)
         AgentNoteUnseen.opened(this, noteId)
@@ -703,15 +712,32 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             if (shownId != noteId) return@launch
             conversation = notes
             position = notes.indexOfFirst { it.noteId == note.noteId }
-            updateSubtitle()
+            updateHeader()
             invalidateOptionsMenu()
         }
     }
 
-    /** "41 / 57 · Sent ✓ · waiting for the agent": the place among all notes in sending order, then the note's state. */
-    private fun updateSubtitle() {
-        val place = if (conversation.size > 1 && position >= 0) getString(R.string.agent_note_position, position + 1, conversation.size) else null
-        supportActionBar?.subtitle = listOfNotNull(place, statusText).joinToString(" · ").ifBlank { null }
+    /**
+     * The pager's "41 / 57" (this note among all notes in sending order) with ‹ and › dimmed where
+     * they cannot go, and the note's state ("Sent ✓ · waiting for the agent") on its own line.
+     */
+    private fun updateHeader() {
+        val placed = position >= 0 && conversation.isNotEmpty()
+        binding.agentNotePosition.text = if (placed) getString(R.string.agent_note_position, position + 1, conversation.size) else ""
+        dimUnless(binding.agentNotePrevious, placed && position > 0)
+        dimUnless(binding.agentNoteNext, placed && position < conversation.lastIndex)
+        val state = statusText?.takeIf(String::isNotBlank)
+        binding.agentNoteStateLine.text = state
+        binding.agentNoteStateLine.visibility = if (state == null) View.GONE else View.VISIBLE
+        val title = noteTitle?.takeIf(String::isNotBlank)
+        binding.agentNoteTitleLine.text = title
+        binding.agentNoteTitleLine.visibility = if (title == null) View.GONE else View.VISIBLE
+        binding.agentNoteHeader.visibility = if (title == null && state == null) View.GONE else View.VISIBLE
+    }
+
+    private fun dimUnless(button: View, enabled: Boolean) {
+        button.isEnabled = enabled
+        button.alpha = if (enabled) 1f else DIMMED_ALPHA
     }
 
     /** The oldest note that waits: several are read in the order they came. */
@@ -816,7 +842,8 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
                 // The note stays open with the drawing until the agent answers (a new note opens on top).
                 bind(state.ready, sending = false)
                 statusText = agentNoteSentText(state.delivered, state.listening, state.coverer, ::getString, state.wake)
-                updateSubtitle()
+                    .let { if (state.photo != null) getString(R.string.agent_note_sent_with_picture_status, it) else it }
+                updateHeader()
                 if (announcedSent !== state) {
                     announcedSent = state
                     // Sending cleared the comment (anything typed since rotation is kept in the view model).
@@ -834,6 +861,15 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
                             }
                         }
                         snackbar.show()
+                    } else if (state.photo != null) {
+                        // Send with picture said nothing about the picture, so it looked as if none was taken:
+                        // say it went, and let the person see it.
+                        val photo = state.photo
+                        AppSnackbar.make(binding.root,
+                            if (state.delivered) R.string.agent_note_sent_with_picture else R.string.agent_note_queued_with_picture,
+                            Snackbar.LENGTH_LONG)
+                            .setAction(R.string.agent_note_show_picture) { showSentPicture(photo) }
+                            .show()
                     } else {
                         Toast.makeText(
                             applicationContext,
@@ -856,6 +892,7 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             if (title != noteTitle) {
                 noteTitle = title
                 supportActionBar?.title = title
+                updateHeader()
                 @Suppress("DEPRECATION")
                 setTaskDescription(ActivityManager.TaskDescription(title))
                 tabs?.refresh(isFullscreen = false)
@@ -864,7 +901,7 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
                 getString(R.string.agent_note_your_reply),
                 agentNoteReplySourcesNote(ready.replySources)?.let(::getString),
             ).joinToString(" · ")
-            updateSubtitle()
+            updateHeader()
             loadConversation(ready.note)
             val text = if (ready.readOnly) ready.replyMessage else ready.note.message
             binding.agentNoteMessage.text = text
@@ -924,6 +961,28 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
         }
     }
 
+    /** The glasses' picture that went with the reply, fitted to the screen. */
+    private fun showSentPicture(bytes: ByteArray) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val longest = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        var sample = 1
+        while (longest / (sample * 2) >= SENT_PICTURE_MAX_PX) sample *= 2
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return
+        val image = android.widget.ImageView(this).apply {
+            setImageBitmap(bitmap)
+            adjustViewBounds = true
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            contentDescription = getString(R.string.agent_note_sent_picture_title)
+        }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.agent_note_sent_picture_title)
+            .setView(image)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
     /**
      * The reply on its way, in the subtitle: "Taking a picture with the glasses…" while Send with
      * picture waits for it, then "Sending…"; [sending] null takes either away.
@@ -937,7 +996,7 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
         }
         if (text == statusText) return
         statusText = text
-        updateSubtitle()
+        updateHeader()
     }
 
     /**
@@ -1079,10 +1138,27 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
     override fun onDocumentChanged() = updateUndoRedo()
 
     /**
-     * A tapped link of the note: a Library PDF page opens in the reader, a web page in the browser.
+     * A tapped link of the note: a Library PDF page opens in the reader, a web page in Thoughts' own page view.
      * The reader keeps this note in its history, so its Back arrow comes back here.
      */
     override fun onLinkTapped(link: AgentNoteLink) {
+        // A reading overlay: its document on the Overlay tab, on that overlay.
+        com.gitlab.mudlej.MjPdfReader.ui.links.parseReadingOverlayLink(link.href)?.let { overlay ->
+            val file = com.gitlab.mudlej.MjPdfReader.ui.links.readingOverlayDocument(overlay.documentId)
+            if (file == null) {
+                AppSnackbar.make(binding.root, R.string.reading_overlay_link_document_missing, Snackbar.LENGTH_LONG).show()
+                return
+            }
+            ReaderNoteHistory.forget()
+            invalidateOptionsMenu()
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = Uri.fromFile(file)
+                putExtra(com.gitlab.mudlej.MjPdfReader.ui.links.EXTRA_READING_OVERLAY_ID, overlay.overlayId)
+                putExtra(EXTRA_AGENT_NOTE_PLACE, placeOnScreen().toJson())
+            })
+            return
+        }
         val remote = parseRemotePdfLink(link.href)
         if (remote != null) {
             val file = installedRemotePdf(ThoughtsLocalStore.currentPdfs(), remote.filename)
@@ -1102,6 +1178,11 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             return
         }
         if (!link.href.startsWith("https://", ignoreCase = true) && !link.href.startsWith("http://", ignoreCase = true)) return
+        // A web page opens in Thoughts, at the passage its text fragment names; the browser only when it cannot.
+        com.gitlab.mudlej.MjPdfReader.ui.html.LivePageActivity.linkIntent(this, link.href, link.label)?.let {
+            startActivity(it)
+            return
+        }
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.href)).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (_: ActivityNotFoundException) {
@@ -1119,8 +1200,36 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
      * Back or Forward on a note that a reader tab's arrow showed: that tab comes to the front and
      * takes the step from the note's place in its history.
      */
+    /** The reader tab read last, when it is still open (and is not this window). */
+    private fun lastDocumentTask(): ActivityManager.AppTask? {
+        val readerTaskId = ReaderNoteHistory.lastReaderTaskId?.takeIf { it != taskId } ?: return null
+        return runCatching {
+            getSystemService(ActivityManager::class.java).appTasks.firstOrNull { appTaskId(it) == readerTaskId }
+        }.getOrNull()
+    }
+
+    /** Back on a note no reader arrow showed: the document read last comes to the front, as it was. */
+    private fun backToLastDocument() {
+        val task = lastDocumentTask()
+        if (task != null) {
+            hideKeyboard()
+            try {
+                task.moveToFront()
+                return
+            } catch (error: RuntimeException) {
+                Log.w(AgentNotes.TAG, "document tab not shown: ${error.javaClass.simpleName}")
+            }
+        }
+        ReaderNoteHistory.lastReaderTaskId?.let(ReaderNoteHistory::readerClosed)
+        invalidateOptionsMenu()
+    }
+
     private fun stepReaderHistory(back: Boolean) {
-        val shown = ReaderNoteHistory.shownFor(noteId, replyId) ?: return
+        val shown = ReaderNoteHistory.shownFor(noteId, replyId)
+        if (shown == null) {
+            if (back) backToLastDocument()
+            return
+        }
         val task = runCatching {
             getSystemService(ActivityManager::class.java).appTasks.firstOrNull { appTaskId(it) == shown.readerTaskId }
         }.getOrNull()
@@ -1162,34 +1271,20 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
                 }
             }
         }
-        // Back and Forward of the reader tab whose arrow showed this note, as in the reader: straight arrows.
-        ReaderNoteHistory.shownFor(noteId, replyId)?.let { shown ->
-            if (shown.canGoBack) {
-                menu.add(Menu.NONE, MENU_HISTORY_BACK, Menu.NONE, R.string.nav_back).apply {
-                    setIcon(R.drawable.ic_nav_back)
-                    setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                }
-            }
-            if (shown.canGoForward) {
-                menu.add(Menu.NONE, MENU_HISTORY_FORWARD, Menu.NONE, R.string.nav_forward).apply {
-                    setIcon(R.drawable.ic_nav_forward)
-                    setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                }
-            }
-        }
-        // The arrows: the previous and next note of the same conversation, shown once it has two.
-        if (conversation.size > 1 && position >= 0) {
-            menu.add(Menu.NONE, MENU_PREVIOUS, Menu.NONE, R.string.agent_note_previous).apply {
-                setIcon(R.drawable.ic_chevron_left)
+        // Back and Forward always, where the reader has them: they lead on in the history of the reader
+        // tab whose arrow showed this note; without one, Back goes back to the document read last.
+        // Each is dimmed when it has nowhere to go.
+        val shown = ReaderNoteHistory.shownFor(noteId, replyId)
+        val backEnabled = if (shown != null) shown.canGoBack else lastDocumentTask() != null
+        listOf(
+            Triple(MENU_HISTORY_BACK, R.string.nav_back, R.drawable.ic_nav_back) to backEnabled,
+            Triple(MENU_HISTORY_FORWARD, R.string.nav_forward, R.drawable.ic_nav_forward) to (shown?.canGoForward == true),
+        ).forEach { (item, enabled) ->
+            menu.add(Menu.NONE, item.first, Menu.NONE, item.second).apply {
+                setIcon(item.third)
                 setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                isEnabled = position > 0
-                icon?.mutate()?.alpha = if (isEnabled) 255 else 97
-            }
-            menu.add(Menu.NONE, MENU_NEXT, Menu.NONE, R.string.agent_note_next).apply {
-                setIcon(R.drawable.ic_chevron_right)
-                setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                isEnabled = position < conversation.lastIndex
-                icon?.mutate()?.alpha = if (isEnabled) 255 else 97
+                isEnabled = enabled
+                icon?.mutate()?.alpha = if (enabled) 255 else (255 * DIMMED_ALPHA).toInt()
             }
         }
         // The conversation that sent the note: study conversations are found here, not under a Project.
@@ -1197,7 +1292,9 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             menu.add(Menu.NONE, MENU_OPEN_CONVERSATION, Menu.NONE, R.string.proposal_open_conversation)
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         }
-        return menu.size() > 0
+        // All notes, always in the menu: the bar keeps its shape.
+        menu.add(Menu.NONE, MENU_ALL_NOTES, Menu.NONE, R.string.agent_notes).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
@@ -1213,12 +1310,8 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             stepReaderHistory(back = false)
             true
         }
-        MENU_PREVIOUS -> {
-            step(-1)
-            true
-        }
-        MENU_NEXT -> {
-            step(1)
+        MENU_ALL_NOTES -> {
+            startActivity(AgentNotesListActivity.intent(this))
             true
         }
         MENU_OPEN_CONVERSATION -> {
@@ -1267,8 +1360,11 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
         private const val EXTRA_START_TOOL = "agent_note_start_tool"
         private const val EXTRA_START_MESSAGE = "agent_note_start_message"
         private const val MENU_OPEN_CONVERSATION = 1
-        private const val MENU_PREVIOUS = 2
-        private const val MENU_NEXT = 3
+        private const val MENU_ALL_NOTES = 2
+        /** Back, Forward, ‹ and › where they cannot go, as the reader dims its arrows. */
+        private const val DIMMED_ALPHA = 0.38f
+        /** The sent picture is decoded at most about this long on its longer side. */
+        private const val SENT_PICTURE_MAX_PX = 1600
         private const val MENU_NEW_NOTE = 4
         private const val MENU_HISTORY_BACK = 5
         private const val MENU_HISTORY_FORWARD = 6

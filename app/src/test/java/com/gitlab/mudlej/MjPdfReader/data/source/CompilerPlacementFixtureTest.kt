@@ -50,6 +50,26 @@ class CompilerPlacementFixtureTest {
         assertTrue(logicalCommentOverlaySpecs(listOf(cell), "manual.pdf", "f".repeat(64)).isEmpty())
     }
 
+    @Test fun aProposalHighlightsOnlyTheWordsTheServerMarkedChanged() {
+        val p1 = artifact.getAsJsonArray("review_correspondences").map { it.asJsonObject }.single { it.get("item_id").asString == "p1" }
+        val all = parseReviewCorrespondence(p1, pdfs()).locations
+        assertTrue(all.size > 1)
+        // Marked by the server (28 Nov 2026): only the changed words stay.
+        val marked = p1.deepCopy().apply {
+            getAsJsonArray("locations").forEachIndexed { index, location ->
+                location.asJsonObject.addProperty("changed", index == 1)
+            }
+        }
+        val kept = parseReviewCorrespondence(marked, pdfs()).locations
+        assertEquals(listOf(all[1].page), kept.map { it.page })
+        assertEquals(all[1].regions, kept.single().regions)
+        // Nothing marked changed: every location stays.
+        val none = p1.deepCopy().apply {
+            getAsJsonArray("locations").forEach { it.asJsonObject.addProperty("changed", false) }
+        }
+        assertEquals(all.size, parseReviewCorrespondence(none, pdfs()).locations.size)
+    }
+
     @Test fun latestEditsRepliesAndTombstonesPreserveCompilerGeometry() {
         val root = roots().single { it.id == "cell" }
         val edit = JsonParser.parseString(root.payloadJson).asJsonObject.apply {

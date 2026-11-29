@@ -788,8 +788,9 @@ object ThoughtsSyncScheduler {
         SyncStallWatchdog.ensureRunning(context)
     }
 
+    /** Takes "Syncing…" down when no Sync works: one that waits for Wi-Fi or for the user's OK does not. */
     fun dismissRunningNotificationIfIdle(context: Context) {
-        if (SyncOperationStore(context).pendingOperations().isEmpty()) {
+        if (SyncOperationStore(context).pendingOperations().none(::isWorkingSyncOperation)) {
             ThoughtsSyncForegroundService.stop(context)
             context.getSystemService(NotificationManager::class.java)
                 .cancel(ARTIFACT_NOTIFICATION_ID)

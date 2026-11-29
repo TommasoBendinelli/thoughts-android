@@ -23,7 +23,8 @@ object ReviewGroupNotes {
     /** The key of the before panel's note: not a group; always listed first, as "Before note". */
     const val BEFORE_NOTE_KEY = "before_note"
     const val BEFORE_NOTE_NAME = "Before note"
-    const val MAX_LENGTH = 500
+    /** As long as the user likes (20 Nov 2026: the old 500 cut notes off); the Mac keeps the same ceiling. */
+    const val MAX_LENGTH = 20000
 
     fun keyOf(group: ReviewTagGroups.Group?): String = group?.id ?: OTHER_KEY
 

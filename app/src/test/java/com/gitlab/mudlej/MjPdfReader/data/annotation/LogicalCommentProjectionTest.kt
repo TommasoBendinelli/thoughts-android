@@ -214,6 +214,37 @@ class LogicalCommentProjectionTest {
             listOf(attention)).documents.single().comments.single().anchorStatus)
     }
 
+    /** A copy from the other person of a shared Project shows their username (project-links.md §15.4). */
+    @Test fun aSharedCopyShowsTheOtherPersonsUsernameAndOwnCommentsTheirAuthor() {
+        val own = logicalComment()
+        val ownAuthor = com.google.gson.JsonParser.parseString(own.payloadJson).asJsonObject.get("author").asString
+        val copyPayload = com.google.gson.JsonParser.parseString(own.payloadJson).asJsonObject.apply {
+            addProperty("comment_id", "copy")
+            addProperty("thread_root_id", "copy")
+            addProperty("author", "Laptop account")
+            add("shared_author", com.google.gson.JsonObject().apply { addProperty("username", "alex") })
+            add("origin", com.google.gson.JsonObject().apply { addProperty("collection", "Concepts") })
+        }
+        val copy = own.copy(id = "copy", threadRootId = "copy", correspondence = null, payloadJson = copyPayload.toString())
+        val reply = own.copy(id = "reply", threadRootId = "copy", parentId = "copy", correspondence = null,
+            payloadJson = """{"contents":"Reply","author":"Me"}""")
+        val comments = projectDocumentComments(emptyList(), emptyList(), emptyList(), emptySet(), listOf(own, copy, reply))
+            .documents.flatMap { it.comments }.associateBy { it.id }
+        // One's own comment looks as before.
+        assertEquals(ownAuthor, comments.getValue("shared-comment").author)
+        assertEquals("alex", comments.getValue("copy").author)
+        assertTrue("alex" in comments.getValue("copy").searchText)
+        // A reply of one's own to the copy stays one's own.
+        assertEquals("Me", comments.getValue("reply").author)
+        // An edit starts from the payload as the server wrote it, shared_author and author included.
+        val edited = requireNotNull(logicalCommentMutationPayload(comments.getValue("copy"), contents = "Edited"))
+        assertEquals("Edited", edited.get("contents").asString)
+        assertEquals("""{"username":"alex"}""", edited.get("shared_author").toString())
+        assertEquals("Laptop account", edited.get("author").asString)
+        val deleted = requireNotNull(logicalCommentMutationPayload(comments.getValue("copy"), deleted = true))
+        assertEquals("""{"username":"alex"}""", deleted.get("shared_author").toString())
+    }
+
     private fun logicalComment() = OfflineLogicalComment(
         id = "shared-comment",
         threadRootId = "shared-comment",

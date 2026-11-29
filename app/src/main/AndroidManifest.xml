@@ -58,6 +58,16 @@
         android:theme="@style/MJ_PDF_THEME"
         android:usesCleartextTraffic="true">
         <activity android:name=".ui.html.HtmlAttachmentActivity" android:exported="false" android:theme="@style/HomeTheme" />
+        <!-- Live HTML pages (protocol/html-live-pages.md): a network page in a process of its own, with
+             its own WebView store and none of Thoughts' stores, Sync or bridge (LivePageProcess). -->
+        <activity android:name=".ui.html.LivePageActivity" android:exported="false" android:theme="@style/HomeTheme"
+            android:process=":livepage"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density" />
+        <!-- Text feedback on a live page (html-live-pages.md §2.1): saved in Thoughts' own process, over the page. -->
+        <activity android:name=".ui.html.LivePageFeedbackActivity" android:exported="false"
+            android:theme="@style/LivePageFeedbackTheme"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density"
+            android:windowSoftInputMode="adjustResize" />
         <!-- Agent notes: a note sent by an agent on the Mac, annotated and answered here. All notes share
              one window (its own task), and its arrows step through the notes of a conversation. The window
              is one tab next to the reader's documents. -->
@@ -238,6 +248,18 @@
                     android:pathPrefix="/document/"
                     android:scheme="thoughts" />
             </intent-filter>
+            <!-- A reading overlay's open_url: thoughts://open/document?document_id=…&overlay=… -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="open"
+                    android:path="/document"
+                    android:scheme="thoughts" />
+            </intent-filter>
         </activity>
         <activity
             android:name=".ui.reader.MainActivity"
@@ -296,6 +318,34 @@
             android:name=".ui.settings.SettingsActivity"
             android:exported="true"
             android:label="@string/settings" />
+        <!-- Sign In. An invite link (thoughts://connect?server=…&username=…&invite=…) only fills it in. -->
+        <activity
+            android:name=".ui.signin.SignInActivity"
+            android:exported="true"
+            android:label="@string/sign_in_title"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="connect"
+                    android:scheme="thoughts" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".ui.signin.ServerActivity"
+            android:exported="false"
+            android:label="@string/server_title" />
+        <!-- Settings › Agent notes and prompts › Server agent: the API key, model and caps for sessions on the server. -->
+        <activity
+            android:name=".ui.serveragent.ServerAgentActivity"
+            android:exported="false"
+            android:label="@string/server_agent_title"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity android:name=".ui.notes.NoteAttachmentsActivity" android:exported="false" />
 

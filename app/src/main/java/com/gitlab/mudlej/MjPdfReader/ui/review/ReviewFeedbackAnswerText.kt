@@ -54,6 +54,79 @@ internal class FeedbackAnswerText(val text: String, private val pages: IntArray,
     }
 
     /**
+     * This text without the page furniture between its pages, as the server leaves it out of a
+     * passage that runs on across a page break (reading-overlays.md): a line within
+     * [FURNITURE_BAND] of a page's foot (head), set apart from the rest of the page's text above
+     * (below) it by more than [FURNITURE_GAP] times its own height, such as a page number or a
+     * running head. Only between pages: the foot of each page but the last, the head of each but
+     * the first. Every kept unit keeps its page and box; this text itself when there is none.
+     */
+    fun withoutPageFurniture(): FeedbackAnswerText {
+        class Line(val page: Int, val box: FloatArray, val units: MutableList<Int>)
+        val lines = ArrayList<Line>()
+        val order = ArrayList<Int>()
+        val blanks = ArrayList<Int>()
+        for (index in text.indices) {
+            val glyph = boxes[index] ?: continue
+            if (text[index].isWhitespace()) {
+                blanks += index
+                continue
+            }
+            val page = pages[index]
+            if (page !in order) order += page
+            val last = lines.lastOrNull()
+            if (last != null && last.page == page && sameLine(last.box, glyph) && glyph[0] >= last.box[0] - (last.box[3] - last.box[1])) {
+                last.box[0] = minOf(last.box[0], glyph[0])
+                last.box[1] = minOf(last.box[1], glyph[1])
+                last.box[2] = maxOf(last.box[2], glyph[2])
+                last.box[3] = maxOf(last.box[3], glyph[3])
+                last.units += index
+                continue
+            }
+            lines += Line(page, glyph.copyOf(), mutableListOf(index))
+        }
+        val furniture = HashSet<Int>()
+        val removed = ArrayList<Line>()
+        order.forEachIndexed { position, page ->
+            val kept = lines.filter { it.page == page }.toMutableList()
+            fun drop(foot: Boolean) {
+                while (kept.size > 1) {
+                    val candidate = (if (foot) kept.maxByOrNull { it.box[1] } else kept.minByOrNull { it.box[1] }) ?: return
+                    val box = candidate.box
+                    val rest = kept.filter { if (foot) it.box[1] < box[1] else it.box[1] > box[1] }
+                    if (rest.isEmpty()) return
+                    val inBand = if (foot) box[1] >= 1f - FURNITURE_BAND else box[3] <= FURNITURE_BAND
+                    val gap = if (foot) box[1] - rest.maxOf { it.box[3] } else rest.minOf { it.box[1] } - box[3]
+                    if (!inBand || gap <= FURNITURE_GAP * (box[3] - box[1])) return
+                    furniture += candidate.units
+                    removed += candidate
+                    kept.remove(candidate)
+                }
+            }
+            if (position + 1 < order.size) drop(foot = true)
+            if (position > 0) drop(foot = false)
+        }
+        if (furniture.isEmpty()) return this
+        // A space with a box inside a removed line goes with it (lineRegions would draw it).
+        for (index in blanks) {
+            val box = boxes[index] ?: continue
+            val x = (box[0] + box[2]) / 2f
+            val y = (box[1] + box[3]) / 2f
+            if (removed.any { it.page == pages[index] && x >= it.box[0] && x <= it.box[2] && y >= it.box[1] && y <= it.box[3] }) furniture += index
+        }
+        val keptText = StringBuilder()
+        val keptPages = ArrayList<Int>()
+        val keptBoxes = ArrayList<FloatArray?>()
+        for (index in text.indices) {
+            if (index in furniture) continue
+            keptText.append(text[index])
+            keptPages += pages[index]
+            keptBoxes += boxes[index]
+        }
+        return FeedbackAnswerText(keptText.toString(), keptPages.toIntArray(), keptBoxes)
+    }
+
+    /**
      * Up to [length] characters of answer text before and after the characters whose glyph centre
      * lies in [selection] (spec §3 quote.prefix / quote.suffix); empty strings when none does.
      */

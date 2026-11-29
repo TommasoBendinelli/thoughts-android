@@ -19,6 +19,7 @@ import com.gitlab.mudlej.MjPdfReader.core.ui.copyToClipboard
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentCards
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentFile
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlReaderModel
+import com.gitlab.mudlej.MjPdfReader.data.html.LivePageStub
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewStore
 import com.gitlab.mudlej.MjPdfReader.data.source.OfflineSourceBundleStore
 import com.gitlab.mudlej.MjPdfReader.ui.links.HtmlAttachmentLink
@@ -42,6 +43,9 @@ import java.io.File
  *
  * In the browser (`browser` extra, and desktop file links with a local copy): the old loopback
  * server ([OfflineHtmlService]) and the external browser.
+ *
+ * A live page (its HTML is a live stub, protocol/html-live-pages.md) opens in [LivePageActivity]
+ * instead; in the browser it shows its stub, which links its address.
  */
 class HtmlAttachmentActivity : AppCompatActivity() {
     private val link get() = intent.getStringExtra("link").orEmpty()
@@ -79,6 +83,13 @@ class HtmlAttachmentActivity : AppCompatActivity() {
                 val attachment = withContext(Dispatchers.IO) {
                     OfflineSourceBundleStore(this@HtmlAttachmentActivity).htmlAttachmentFile(path, pdf)
                 } ?: error(getString(R.string.html_attachment_not_downloaded))
+                // A live page's stub (protocol/html-live-pages.md): its address opens in the live page view.
+                val live = if (inBrowser) null else withContext(Dispatchers.IO) { LivePageStub.read(attachment.file) }
+                if (live != null) {
+                    startActivity(LivePageActivity.intent(this@HtmlAttachmentActivity, live, attachment.path))
+                    finish()
+                    return@launch
+                }
                 if (inBrowser) openBrowser(attachment.file) else showInApp(attachment)
             } catch (error: Exception) { fail(error) }
         }
@@ -109,7 +120,7 @@ class HtmlAttachmentActivity : AppCompatActivity() {
             onExternalLink = { uri -> runCatching { startActivity(browserLinkIntent(uri.toString())) } }
             selectionMenu = object : HtmlEditionView.SelectionMenu {
                 override fun populate(menu: Menu) {
-                    menu.add(0, ITEM_COPY, 0, R.string.copy).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                    menu.addSelectionAction(this@HtmlAttachmentActivity, ITEM_COPY, 0, R.string.copy, R.drawable.ic_copy)
                 }
                 override fun onItem(item: MenuItem): Boolean {
                     if (item.itemId != ITEM_COPY) return false

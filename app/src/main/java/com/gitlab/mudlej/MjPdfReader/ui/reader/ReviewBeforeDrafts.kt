@@ -4,6 +4,7 @@ package com.gitlab.mudlej.MjPdfReader.ui.reader
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.gitlab.mudlej.MjPdfReader.data.review.ReviewDrafts
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewGroupNotes
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -39,15 +40,23 @@ internal class ReviewBeforeDrafts(private val preferences: SharedPreferences) {
         val empty: Boolean get() = tags.isEmpty() && note.isBlank()
     }
 
-    /** [cardId]'s draft, when it was started after the answer [answeredAt] (the card's last now); an obsolete one is dropped. */
+    /**
+     * [cardId]'s draft, when it was started after the answer [answeredAt] (the card's last now); an
+     * obsolete one is dropped. One of a later answer than [answeredAt] is current: another device
+     * recorded that answer and shared its new before step before this phone synced it
+     * (protocol/review-drafts.md §4.3).
+     */
     fun get(cardId: String, answeredAt: Instant?): Draft? {
         val draft = decode(preferences.getString(cardId, null)) ?: return null
-        if (draft.answeredAt != answeredAt || draft.empty) {
+        if (draft.empty || ReviewDrafts.basis(draft.answeredAt, answeredAt) == ReviewDrafts.Basis.EARLIER) {
             remove(cardId)
             return null
         }
         return draft
     }
+
+    /** [cardId]'s draft as kept, obsolete or not. */
+    fun peek(cardId: String): Draft? = decode(preferences.getString(cardId, null))
 
     /** Keeps [draft] for [cardId]; an empty one removes it. */
     fun put(cardId: String, draft: Draft) {

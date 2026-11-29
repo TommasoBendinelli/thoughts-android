@@ -136,6 +136,7 @@ internal object AgentPromptTemplates {
         "answer_source" to "the answer's source file and lines (between the card's markers)",
         "answer_text" to "the answer itself: those source lines, else the PDF text (not in the defaults)",
         "answer_feedback" to "the passages of the answer you liked or disliked, with your comments (\"Answer feedback:\" lines)",
+        "current_review" to "the answer being given now (before step, tags, interval, notes), not saved yet",
     )
 
     private val studyModePlaceholders: List<Pair<String, String>> = listOf(
@@ -177,11 +178,14 @@ internal object AgentPromptTemplates {
 
     /** The card's "Copy for agent" text: [fields] are the card's and document's placeholders. */
     fun renderForCard(fields: Map<String, String>, agentTemplate: String): String {
-        val text = render(agentTemplate, fields)
-        // A template saved before {answer_feedback} existed still ends with the card's feedback.
-        val feedback = fields["answer_feedback"].orEmpty()
-        return if (feedback.isBlank() || usesPlaceholder(agentTemplate, "answer_feedback")) text
-        else text.trimEnd() + "\n" + feedback.trimEnd() + "\n"
+        var text = render(agentTemplate, fields)
+        // A template without {answer_feedback} or {current_review} (the default has no {current_review})
+        // still ends with the card's feedback, then the answer being given now, as on the desktop.
+        for (name in listOf("answer_feedback", "current_review")) {
+            val section = fields[name].orEmpty()
+            if (section.isNotBlank() && !usesPlaceholder(agentTemplate, name)) text = text.trimEnd() + "\n" + section.trimEnd() + "\n"
+        }
+        return text
     }
 
     /** The study-mode prompt: [template] with {mentra_folder} filled in. */

@@ -1005,6 +1005,31 @@ class ReviewStore(
     }
 
     /**
+     * The kind the Projects holding [pdfStem] give a new card on it (section 3, no kind of its own):
+     * what Add review card's "Project card" box starts as. [documentId] is the document the card is
+     * made on, blank for the PDF's Library identifier (as [createManualCard] records it). Knowledge
+     * when no Project holds it or the catalogue cannot be read.
+     */
+    fun newCardKind(pdfStem: String, documentId: String = ""): String {
+        val id = documentId.ifEmpty {
+            runCatching { com.gitlab.mudlej.MjPdfReader.data.sync.DocumentIdentityStore().identifier("$pdfStem.pdf") }.getOrDefault("")
+        }
+        return kindCatalogue().kind(null, id, "$pdfStem.pdf").kind
+    }
+
+    /**
+     * Add review card's "Project card" box for the card [cardId] just made: when [projectCard]
+     * differs from [followedKind], what its Projects gave when the box was shown ([newCardKind]),
+     * the card's own kind is recorded as Make project card / Make knowledge card records it
+     * ([setReviewKind]). Otherwise nothing is recorded, so the card keeps following its Projects.
+     * Returns the kind event's id, or null when none was needed.
+     */
+    fun recordNewCardKind(cardId: String, projectCard: Boolean, followedKind: String?, now: Instant = Instant.now()): Result<String?> {
+        val kind = reviewNewCardKindChoice(projectCard, followedKind) ?: return Result.success(null)
+        return setReviewKind(cardId, kind, now)
+    }
+
+    /**
      * The active (approved, not retired, not deleted) project cards the Project [projectId] holds:
      * what "Retire project cards…" retires (review-card-kinds section 6.4).
      */
@@ -1141,6 +1166,13 @@ class ReviewStore(
      * to this answer: a newer one, recorded here or brought by Sync, makes it obsolete.
      */
     fun lastAnsweredAt(cardId: String): Instant? = snapshotForCard(cardId).histories[cardId]?.lastReviewedAt
+
+    /**
+     * The ID this phone stores for [cardId] compared case-insensitively (the review-drafts server
+     * answers IDs lowercase); null for a card it does not have.
+     */
+    fun storedCardId(cardId: String): String? = linkedSetOf(cardId, cardId.lowercase(), cardId.uppercase())
+        .firstOrNull { snapshotForCard(it).cardsById.containsKey(it) }
 
     /**
      * What the agent recall prediction is told besides the card itself ([ReviewRecallPrediction]):

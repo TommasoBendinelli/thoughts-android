@@ -68,17 +68,23 @@ class StudyControlsTest {
         assertFalse(home.contains("@+id/startStudySessionRow"))
         assertTrue(home.contains("@+id/agentNotesRow"))
         assertTrue(home.contains("@+id/studyModeSwitch"))
-        // Agent notes has New session at the top right, always shown as its words.
+        // Agent notes has New session at the top right, always shown as its words, after Mark All as Read.
         val menu = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
             .parse(File("src/main/res/menu/agent_notes_list_menu.xml"))
         val items = menu.getElementsByTagName("item")
-        assertEquals(1, items.length)
-        val item = items.item(0) as Element
         val android = "http://schemas.android.com/apk/res/android"
-        assertEquals("@+id/agentNotesNewSession", item.getAttributeNS(android, "id"))
+        val app = "http://schemas.android.com/apk/res-auto"
+        assertEquals(listOf("@+id/agentNotesMarkAllRead", "@+id/agentNotesNewSession"),
+            (0 until items.length).map { (items.item(it) as Element).getAttributeNS(android, "id") })
+        val item = items.item(1) as Element
         assertEquals("@string/agent_notes_new_session", item.getAttributeNS(android, "title"))
-        assertEquals("always", item.getAttributeNS("http://schemas.android.com/apk/res-auto", "showAsAction"))
+        assertEquals("always", item.getAttributeNS(app, "showAsAction"))
         assertEquals("New session", strings["agent_notes_new_session"])
+        // Mark All as Read is an icon when there is room, named for screen readers by its title.
+        val markAll = items.item(0) as Element
+        assertEquals("@string/agent_notes_mark_all_read", markAll.getAttributeNS(android, "title"))
+        assertEquals("@string/agent_notes_mark_all_read", markAll.getAttributeNS(app, "contentDescription"))
+        assertEquals("ifRoom", markAll.getAttributeNS(app, "showAsAction"))
     }
 
     @Test fun everyReasonPushIsOffHasItsOwnPlainTextNamingTheServerNotAHost() {

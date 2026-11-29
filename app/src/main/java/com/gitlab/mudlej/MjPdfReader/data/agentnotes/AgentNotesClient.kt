@@ -109,6 +109,8 @@ class AgentNotesClient(
     private val readTimeoutMillis: Int = 30_000,
     private val log: (String) -> Unit = {},
     private val maxImageBytes: Long = MAX_IMAGE_BYTES,
+    /** The picture of a note (or reply) of words alone: a card of its words, drawn on the phone. */
+    private val wordsCard: (title: String, words: String) -> ByteArray = AgentNoteWordsCard::png,
 ) : AgentNotesApi, ThoughtsPushApi {
     private val inFlight = Collections.synchronizedSet(mutableSetOf<HttpURLConnection>())
 
@@ -149,10 +151,14 @@ class AgentNotesClient(
         AgentNote.fromJson(requestJson("GET", "$BASE_PATH/${segment(noteId)}", label = "note"))
 
     override fun downloadImage(note: AgentNote): ByteArray =
-        download(imagePath(note.imageUrl, "$BASE_PATH/${segment(note.noteId)}/image"), "image")
+        // A page of words alone has no image on the server (agent_note_text_pages_v1): the phone
+        // shows a card of its words, so its screen, list and drawing work as for any note.
+        if (!note.hasPicture) wordsCard(note.title, note.message.orEmpty())
+        else download(imagePath(note.imageUrl, "$BASE_PATH/${segment(note.noteId)}/image"), "image")
 
     override fun downloadReplyImage(reply: AgentNoteReply): ByteArray =
-        download(imagePath(reply.imageUrl, "$BASE_PATH/replies/${segment(reply.replyId)}/image"), "reply-image")
+        if (!reply.hasPicture) wordsCard("", reply.message.orEmpty())
+        else download(imagePath(reply.imageUrl, "$BASE_PATH/replies/${segment(reply.replyId)}/image"), "reply-image")
 
     /** The server's image address when it is one of its own agent-note paths, else the documented path. */
     private fun imagePath(supplied: String, documented: String): String {

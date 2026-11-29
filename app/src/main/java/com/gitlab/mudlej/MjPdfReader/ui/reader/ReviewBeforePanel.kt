@@ -74,8 +74,13 @@ internal class ReviewBeforePanel(
     private val originId: () -> String,
     /** The summary line ("Before: …") was tapped: open the before step again on its picks. */
     private val onSummaryTapped: () -> Unit = {},
-    /** A pick or the note changed: the draft is kept until the card's answer is recorded ([ReviewBeforeDrafts]). */
-    private val onDraftChanged: () -> Unit = {},
+    /**
+     * A pick or ([noteEdit]) the note changed: the draft is kept until the card's answer is recorded
+     * ([ReviewBeforeDrafts]) and shared with the other devices.
+     */
+    private val onDraftChanged: (noteEdit: Boolean) -> Unit = {},
+    /** The before note lost focus: an edit not shared yet goes now. */
+    private val onNoteFocusLost: () -> Unit = {},
     private val onLayoutChanged: () -> Unit,
 ) {
     private var draft: ReviewAnswerDraft? = null
@@ -92,8 +97,9 @@ internal class ReviewBeforePanel(
             if (filling) return@doAfterTextChanged
             val draft = draft?.takeUnless { it.beforeLocked } ?: return@doAfterTextChanged
             draft.setNote(ReviewGroupNotes.BEFORE_NOTE_KEY, text?.toString().orEmpty())
-            onDraftChanged()
+            onDraftChanged(true)
         }
+        binding.reviewBeforeNote.setOnFocusChangeListener { _, hasFocus -> if (!hasFocus) onNoteFocusLost() }
         // Once the answer was shown the picks fold into one line; tapping it reopens them, as
         // "Back to before step" in the card menu does.
         binding.reviewBeforeSummary.setOnClickListener { onSummaryTapped() }
@@ -127,6 +133,30 @@ internal class ReviewBeforePanel(
             refresh()
         }
         showPrediction(prediction)
+    }
+
+    /**
+     * [draft]'s picks, and its note when [replaceNote], changed on another device: the sliders move,
+     * the note text is replaced and, once the answer was shown, the summary line names them. Nothing
+     * else is drawn again; a draft not drawn here is left to the next [show].
+     */
+    fun showContent(draft: ReviewAnswerDraft, replaceNote: Boolean) {
+        if (draft !== this.draft || !draft.beforeShown) return
+        if (draft.beforeLocked) {
+            binding.reviewBeforeSummary.text = summary(draft, drawnGroups.orEmpty())
+            return
+        }
+        refresh()
+        val note = draft.note(ReviewGroupNotes.BEFORE_NOTE_KEY)
+        if (replaceNote && binding.reviewBeforeNote.text?.toString() != note) {
+            filling = true
+            try {
+                binding.reviewBeforeNote.setText(note)
+                runCatching { binding.reviewBeforeNote.setSelection(binding.reviewBeforeNote.length()) }
+            } finally {
+                filling = false
+            }
+        }
     }
 
     /**
@@ -195,7 +225,7 @@ internal class ReviewBeforePanel(
         draft.beforeTags = if (toggle) ReviewTagScales.toggle(draft.beforeTags, steps, step, mapping)
             else ReviewTagScales.select(draft.beforeTags, steps, step, mapping)
         refresh()
-        onDraftChanged()
+        onDraftChanged(false)
     }
 
     private fun refresh() {

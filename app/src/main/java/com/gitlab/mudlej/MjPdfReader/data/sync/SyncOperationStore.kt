@@ -351,6 +351,17 @@ internal fun isPendingSyncOperationStatus(status: String): Boolean = status in s
     SyncOperationStore.STATUS_RETRYING,
 )
 
+/** Phases of a pending Sync that only waits: for a network, or for the user's OK to use mobile data. */
+internal val WAITING_SYNC_PHASES = setOf(SyncRunPhase.WAITING_NETWORK, SyncRunPhase.WAITING_USER)
+
+/**
+ * A pending Sync that works now or is about to; one that only waits for a network or for the user is
+ * not. Only a working Sync shows "Syncing…" and keeps the foreground protection: a Sync that waits
+ * for the user's answer must not look as if it were running.
+ */
+internal fun isWorkingSyncOperation(record: SyncOperationRecord): Boolean =
+    isPendingSyncOperationStatus(record.status) && record.phase !in WAITING_SYNC_PHASES
+
 internal fun isTerminalSyncOperationStatus(status: String): Boolean = status in setOf(
     SyncOperationStore.STATUS_SYNCED,
     SyncOperationStore.STATUS_ATTENTION,

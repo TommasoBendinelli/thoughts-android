@@ -161,14 +161,23 @@ internal object TodayEvents {
     }
 }
 
-/** "Today" card above the To-dos: the day's calendar events and a button that opens the calendar. */
+/**
+ * "Today" card above the To-dos: the day's calendar events and a button that opens the calendar.
+ * The arrow folds it to one line ("Today · 8 events"), kept until it is unfolded again.
+ */
 internal class TodayCalendarCard(
     private val activity: Activity,
     private val scope: CoroutineScope,
 ) : MaterialCardView(activity) {
     private val rows = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val dateLabel = TextView(activity)
+    private val column = LinearLayout(activity)
     private var loading: Job? = null
+    private var events: List<TodayEvent>? = null
+    private val prefs = activity.getSharedPreferences(TodayEvents.PREFS, Context.MODE_PRIVATE)
+    internal val collapseButton = MaterialButton(activity, null, androidx.appcompat.R.attr.borderlessButtonStyle)
+    internal var collapsed = prefs.getBoolean(KEY_COLLAPSED, false)
+        private set
 
     init {
         val density = resources.displayMetrics.density
@@ -179,7 +188,7 @@ internal class TodayCalendarCard(
         strokeWidth = dp(1)
         strokeColor = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOutline)
         setCardBackgroundColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorSurface))
-        val column = LinearLayout(activity).apply {
+        column.apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(4), dp(4), dp(8))
         }
@@ -191,25 +200,59 @@ internal class TodayCalendarCard(
                 setBackgroundResource(outValue.resourceId)
                 minHeight = dp(40)
                 gravity = Gravity.CENTER_VERTICAL
-                contentDescription = activity.getString(R.string.todo_calendar_choose)
-                setOnClickListener { chooseCalendars() }
+                setOnClickListener { if (collapsed) setCollapsed(false) else chooseCalendars() }
                 setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(MaterialButton(activity, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
                 setText(R.string.todo_open_calendar)
                 setOnClickListener { TodayEvents.openDay(activity) }
             }, LinearLayout.LayoutParams(-2, -2))
+            addView(collapseButton.apply {
+                iconPadding = 0
+                minWidth = dp(40)
+                minimumWidth = dp(40)
+                setPadding(dp(8), 0, dp(8), 0)
+                setOnClickListener { setCollapsed(!collapsed) }
+            }, LinearLayout.LayoutParams(-2, -2))
         }, LinearLayout.LayoutParams(-1, -2))
         column.addView(rows, LinearLayout.LayoutParams(-1, -2))
         addView(column)
+        applyCollapsed()
+    }
+
+    /** Folds the card to its one line, or unfolds it; remembered on this phone. */
+    fun setCollapsed(value: Boolean) {
+        collapsed = value
+        prefs.edit().putBoolean(KEY_COLLAPSED, value).apply()
+        applyCollapsed()
+    }
+
+    private fun applyCollapsed() {
+        val density = resources.displayMetrics.density
+        rows.visibility = if (collapsed) View.GONE else View.VISIBLE
+        column.setPadding(column.paddingLeft, column.paddingTop, column.paddingRight, ((if (collapsed) 4 else 8) * density).toInt())
+        collapseButton.setIconResource(if (collapsed) R.drawable.ic_small_arrow_down else R.drawable.ic_small_arrow_up)
+        collapseButton.contentDescription = activity.getString(if (collapsed) R.string.todo_calendar_show else R.string.todo_calendar_hide)
+        val today = LocalDate.now()
+        val shown = events
+        dateLabel.text = when {
+            !collapsed -> activity.getString(R.string.todo_calendar_today, today.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))) + " ▾"
+            shown == null -> activity.getString(R.string.todo_calendar_collapsed)
+            shown.isEmpty() -> activity.getString(R.string.todo_calendar_collapsed_none)
+            else -> activity.resources.getQuantityString(R.plurals.todo_calendar_collapsed_count, shown.size, shown.size)
+        }
+        dateLabel.contentDescription = activity.getString(if (collapsed) R.string.todo_calendar_show else R.string.todo_calendar_choose)
     }
 
     fun refresh() {
         val today = LocalDate.now()
-        dateLabel.text = activity.getString(R.string.todo_calendar_today,
-            today.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))) + " ▾"
+        applyCollapsed()
         if (!TodayEvents.permitted(activity)) {
+            events = null
             showRows(emptyList(), permitted = false)
+            applyCollapsed()
             return
         }
         loading?.cancel()
@@ -221,7 +264,9 @@ internal class TodayCalendarCard(
                         calendarIds = TodayEvents.shownCalendarIds(context, TodayEvents.calendars(context)))
                 }
             }.getOrDefault(emptyList())
+            this@TodayCalendarCard.events = events
             showRows(events, permitted = true)
+            applyCollapsed()
         }
     }
 
@@ -317,5 +362,6 @@ internal class TodayCalendarCard(
         const val MAX_ROWS = 4
         const val REQUEST_CODE = 4711
         const val KEY_ASKED = "asked"
+        const val KEY_COLLAPSED = "collapsed"
     }
 }

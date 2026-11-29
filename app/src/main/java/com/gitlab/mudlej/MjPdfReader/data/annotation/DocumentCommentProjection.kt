@@ -163,7 +163,8 @@ internal fun projectDocumentComments(
                 parentId = logical.parentId.orEmpty(),
                 contents = payload.string("contents"),
                 selectedText = payload.string("selected_text"),
-                author = payload.string("author"),
+                // The other person's username for a copy from a shared Project (shared_author).
+                author = commentDisplayAuthor(payload),
                 sourceFile = logical.sourceFile,
                 sourceLine = logical.sourceLine,
                 // "Anchor removed" wins over every other status; replies follow their root.

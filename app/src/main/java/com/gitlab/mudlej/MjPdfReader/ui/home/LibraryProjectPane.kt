@@ -56,6 +56,8 @@ class LibraryProjectPane(
     private val loadConversations: suspend () -> Map<String, List<AgentConversations.Record>> = {
         defaultConversations(context)
     },
+    /** Every web page the source bundles carry ([libraryWebPagesOf] picks a Project's); read on [Dispatchers.IO]. Overridable for tests. */
+    private val loadWebPages: suspend () -> List<LibraryWebPage> = { defaultWebPages(context) },
 ) : RecyclerView.Adapter<LibraryProjectPane.Holder>() {
     private var projects = JsonArray()
     private var catalogueError: String? = null
@@ -68,10 +70,14 @@ class LibraryProjectPane(
     private val sourceExpanded = mutableSetOf<String>()
     private val conversationsExpanded = mutableSetOf<String>()
     private var conversations = emptyMap<String, List<AgentConversations.Record>>()
+    private var webPages = emptyList<LibraryWebPage>()
+    private var linkStates = ProjectLinkCache.current()
+    private val webPagesCollapsed = mutableSetOf<String>()
     private var importingProject: String? = null
     private var importingHtmlProject: String? = null
     private var importingHtmlSourceProject: String? = null
-    private data class Row(val kind: String, val project: JsonObject? = null, val entry: JsonObject? = null, val depth: Int = 0)
+    private data class Row(val kind: String, val project: JsonObject? = null, val entry: JsonObject? = null, val depth: Int = 0,
+                           val page: LibraryWebPage? = null)
     private var rows = listOf(Row("header"))
     class Holder(val row: LinearLayout) : RecyclerView.ViewHolder(row)
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
@@ -91,6 +97,34 @@ class LibraryProjectPane(
             if (counts != cardCounts) { cardCounts = counts; redraw() }
         }
         reloadConversations()
+        reloadWebPages()
+        reloadLinkStates()
+    }
+
+    /** The Library's Project links (asked at most once a minute; a failure keeps what was known). */
+    private fun reloadLinkStates() {
+        scope.launch { showLinkStates(ProjectLinkCache.refresh(context)) }
+    }
+
+    private fun showLinkStates(loaded: Map<String, ProjectShares.LinkState>) {
+        if (loaded != linkStates) { linkStates = loaded; redraw() }
+    }
+
+    /** Whether the Project is shared, or its share ended (and what that means): one line under its name. */
+    private fun shareState(project: JsonObject): String? =
+        linkStates[project.text("id")]?.let { ProjectShares.linkSentence(it) }
+
+    private fun reloadWebPages() {
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                try { loadWebPages() } catch (error: CancellationException) { throw error }
+                catch (error: Exception) {
+                    android.util.Log.w("ThoughtsLibrary", "Could not read the web pages", error)
+                    null
+                }
+            } ?: return@launch
+            if (loaded != webPages) { webPages = loaded; redraw() }
+        }
     }
 
     private fun reloadConversations() {
@@ -159,7 +193,9 @@ class LibraryProjectPane(
                 if (project.text("id") !in expanded) continue
                 add(Row("documents", project, depth = 1))
                 if (project.text("id") !in collapsedDocuments) {
-                    project.getAsJsonArray("documents").forEach { add(Row("document", project, it.asJsonObject, 2)) }
+                    // Documents built from sources first, then imported PDFs, as on the desktop.
+                    libraryDocumentsInListOrder(project.getAsJsonArray("documents").map { it.asJsonObject })
+                        .forEach { add(Row("document", project, it, 2)) }
                     if (project.getAsJsonArray("documents").isEmpty) add(Row("empty", project, depth = 2))
                 }
                 add(Row("sources", project, depth = 1))
@@ -193,6 +229,12 @@ class LibraryProjectPane(
                     records.forEach { add(Row("conversation", project, it.payload, 2)) }
                     if (records.isEmpty()) add(Row("conversations_empty", project, depth = 2))
                 }
+                // Its folders' HTML pages, as the desktop Library lists them (only when it has some).
+                val pages = libraryWebPagesOf(project, webPages)
+                if (pages.isNotEmpty()) {
+                    add(Row("web_pages", project, depth = 1))
+                    if (projectId !in webPagesCollapsed) pages.forEach { add(Row("web_page", project, depth = 2, page = it)) }
+                }
             }
         }
         notifyDataSetChanged()
@@ -209,7 +251,7 @@ class LibraryProjectPane(
         row.setPadding(dp(8 + model.depth * 14), dp(5), dp(2), dp(5)); row.minimumHeight = dp(54)
         row.setOnClickListener(null); row.setOnLongClickListener(null)
         row.alpha = 1f
-        row.setBackgroundColor(if (model.kind in setOf("documents", "sources", "conversations"))
+        row.setBackgroundColor(if (model.kind in setOf("documents", "sources", "conversations", "web_pages"))
             com.google.android.material.color.MaterialColors.getColor(row, if (model.kind == "documents") com.google.android.material.R.attr.colorSecondaryContainer else com.google.android.material.R.attr.colorSurfaceVariant)
             else android.graphics.Color.TRANSPARENT)
         val project = model.project
@@ -234,7 +276,8 @@ class LibraryProjectPane(
                 val documents = project.getAsJsonArray("documents")?.map { it.asJsonObject }.orEmpty()
                 label.withDetails(android.text.SpannableString(name).apply {
                     setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }, details(documents, listOfNotNull(project.text("target").takeIf(String::isNotBlank)), pagesByKind = true))
+                }, listOfNotNull(details(documents, listOfNotNull(project.text("target").takeIf(String::isNotBlank)), pagesByKind = true),
+                    shareState(project)).joinToString("\n").ifEmpty { null })
                 label.minimumHeight = dp(48)
                 label.gravity = Gravity.CENTER_VERTICAL
                 label.contentDescription = context.getString(R.string.library_open_project_pdf, name)
@@ -283,8 +326,8 @@ class LibraryProjectPane(
                 })
                 val icon = androidx.appcompat.widget.AppCompatImageView(context).apply {
                     setImageResource(if (missing) R.drawable.ic_source_missing else when (capability) {
-                        com.gitlab.mudlej.MjPdfReader.data.render.SourcePdfCapability.SOURCE_LINKED -> R.drawable.ic_link
-                        com.gitlab.mudlej.MjPdfReader.data.render.SourcePdfCapability.NOT_SOURCE_LINKED -> R.drawable.ic_link_off
+                        com.gitlab.mudlej.MjPdfReader.data.render.SourcePdfCapability.SOURCE_LINKED -> R.drawable.ic_library_document_source
+                        com.gitlab.mudlej.MjPdfReader.data.render.SourcePdfCapability.NOT_SOURCE_LINKED -> R.drawable.ic_library_document_pdf
                         else -> R.drawable.ic_link_warning
                     })
                     contentDescription = description
@@ -346,6 +389,36 @@ class LibraryProjectPane(
                     contentDescription = null
                 }, 0, LinearLayout.LayoutParams(dp(24), dp(24)))
                 row.setOnClickListener { if (!conversationsExpanded.add(id)) conversationsExpanded.remove(id); redraw() }
+            }
+            "web_pages" -> {
+                val id = project!!.text("id")
+                label.text = (if (id in webPagesCollapsed) "›  " else "⌄  ") +
+                    context.getString(R.string.library_web_pages_group, libraryWebPagesOf(project, webPages).size)
+                row.addView(androidx.appcompat.widget.AppCompatImageView(context).apply {
+                    setImageResource(R.drawable.ic_library_web_page)
+                    contentDescription = null
+                }, 0, LinearLayout.LayoutParams(dp(24), dp(24)))
+                row.setOnClickListener { if (!webPagesCollapsed.add(id)) webPagesCollapsed.remove(id); redraw() }
+            }
+            "web_page" -> {
+                val page = model.page ?: return
+                val kind = context.getString(if (page.live) R.string.library_live_web_page else R.string.library_web_page)
+                label.withDetails(page.title, page.address?.let { context.getString(R.string.library_live_web_page_detail, it) } ?: kind)
+                label.maxLines = 3
+                label.ellipsize = android.text.TextUtils.TruncateAt.END
+                row.addView(androidx.appcompat.widget.AppCompatImageView(context).apply {
+                    setImageResource(if (page.live) R.drawable.ic_library_live_page else R.drawable.ic_library_web_page)
+                    contentDescription = kind
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                }, 0, LinearLayout.LayoutParams(dp(32), dp(32)))
+                // A live page opens its site in the live page view; an embedded page in the app.
+                row.setOnClickListener { com.gitlab.mudlej.MjPdfReader.ui.html.HtmlAttachmentActivity.openSource(context, page.path) }
+                row.setOnLongClickListener {
+                    sheet(page.title, listOf(context.getString(R.string.html_attachment_open_in_browser) to {
+                        com.gitlab.mudlej.MjPdfReader.ui.html.HtmlAttachmentActivity.openInBrowser(context, page.path, null)
+                    }))
+                    true
+                }
             }
             "conversations_empty" -> {
                 label.text = context.getString(R.string.agent_conversations_empty); label.textSize = 13f
@@ -410,10 +483,11 @@ class LibraryProjectPane(
         reloadConversations()
     }
 
-    private fun sheet(title: String, actions: List<Pair<String, () -> Unit>>) {
+    private fun sheet(title: String, actions: List<Pair<String, () -> Unit>>, note: String? = null) {
         val dialog = BottomSheetDialog(context)
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(28)) }
         column.addView(TextView(context).apply { text = title; textSize = 20f; setPadding(0, dp(8), 0, dp(12)) })
+        if (note != null) column.addView(TextView(context).apply { text = note; textSize = 14f; setPadding(0, 0, 0, dp(12)) })
         actions.forEach { (title, action) -> column.addView(MaterialButton(context, null, android.R.attr.borderlessButtonStyle).apply {
             text = title; isAllCaps = false; gravity = Gravity.START or Gravity.CENTER_VERTICAL; minHeight = dp(52)
             setOnClickListener { dialog.dismiss(); action() }
@@ -475,6 +549,14 @@ class LibraryProjectPane(
                             ?.let { ProjectExportDocument(it, doc.text("name").ifBlank { it }) }
                     }.orEmpty()) { chosen -> exportProject(project, chosen) }
                 })
+                // Sharing with another person (thoughts-server protocol/project-links.md 14); a project the
+                // server does not have yet is answered with "Tap Sync, then share it".
+                add("Share…" to {
+                    val repository = com.gitlab.mudlej.MjPdfReader.data.sync.FedoraRepository(context)
+                    ProjectShareDialog(context, scope, project, onLinks = { states ->
+                        ProjectLinkCache.remember(states); showLinkStates(states)
+                    }) { method, path, body -> repository.serverJson(method, path, body) }.show()
+                })
                 if (project.has("review_kind")) add(context.getString(R.string.library_project_card_kind,
                     context.getString(projectKindLabel(project))) to { cardKindDialog(project) })
                 if (projectCards.isNotEmpty()) add(context.getString(R.string.library_project_retire_cards) to {
@@ -486,7 +568,7 @@ class LibraryProjectPane(
                         .setMessage("The project, its documents, comments and review cards will leave your Library when you Sync. Original files remain available.")
                         .setNegativeButton("Cancel", null).setPositiveButton("Remove project") { _, _ -> change("remove", project) }.show()
                 })
-            })
+            }, note = shareState(project))
         }
     }
 
@@ -710,6 +792,21 @@ internal fun openLibraryProjectDocument(
     val item = itemForFile(libraryProjectDocumentFile(doc, PhoneRenderQueue.defaultCanonicalPdfDirectory()))
     if (item != null) open(item, pageIndex ?: (startPage - 1).coerceAtLeast(0))
     else Toast.makeText(context, "Tap Sync to download this PDF", Toast.LENGTH_SHORT).show()
+}
+
+/** The installed bundle the web pages were last read from, when every page of it was on this phone, and what they were. */
+@Volatile private var webPagesCache: Pair<String, List<LibraryWebPage>>? = null
+
+/**
+ * Every web page the installed source bundles carry; read again when another bundle is installed,
+ * or while some page of this one is still downloading.
+ */
+private fun defaultWebPages(context: Context): List<LibraryWebPage> {
+    val store = com.gitlab.mudlej.MjPdfReader.data.source.OfflineSourceBundleStore(context.applicationContext)
+    val bundle = store.activeInstalledId() ?: return emptyList()
+    webPagesCache?.takeIf { it.first == bundle }?.let { return it.second }
+    val found = store.htmlPageFiles()
+    return found.files.map(::libraryWebPage).also { if (found.missing == 0) webPagesCache = bundle to it }
 }
 
 /** The server's agent conversations with this phone's pending removals laid over them. */
