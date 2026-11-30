@@ -32,6 +32,7 @@ import com.gitlab.mudlej.MjPdfReader.data.sync.FedoraRepository
 import com.gitlab.mudlej.MjPdfReader.data.sync.ThoughtsSyncScheduler
 import com.gitlab.mudlej.MjPdfReader.databinding.DialogReviewFeedbackBinding
 import com.gitlab.mudlej.MjPdfReader.ui.reader.FeedbackPictureSources
+import com.gitlab.mudlej.MjPdfReader.ui.reader.FeedbackStar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -46,8 +47,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * the page and finishes once the feedback is saved. The reader starts it the same way for an
  * embedded HTML page of a folder (HtmlAttachmentReaderController), without a load of the page.
  *
- * - Like and Dislike are saved at once. Question… and Comment… open the feedback editor as on the
- *   PDF: the kinds of document-feedback.md §9, the comment and its pictures; there is no Save or
+ * - Like and Dislike are saved at once, without a star. Feedback, Question… and Comment… open the
+ *   feedback editor as on the PDF: the kinds of document-feedback.md §9, the comment, its pictures
+ *   and the star (use for the Mental Model; off at first, never on a comment); there is no Save or
  *   Cancel, closing it saves it, and closing an empty one saves nothing.
  * - The record belongs to the load of the live page it was marked on ([LivePageFeedbackRequest.load],
  *   `anchor.live`, html-live-pages.md §2.1).
@@ -120,9 +122,9 @@ class LivePageFeedbackActivity : AppCompatActivity() {
         return withTimeoutOrNull(PICTURE_SUPPORT_WAIT_MS) { asked.await() } ?: false
     }
 
-    /** Saves the record off the main thread, then tells the live page and finishes. */
+    /** Saves the record off the main thread (starred: use it for the Mental Model), then tells the live page and finishes. */
     private fun save(request: LivePageFeedbackRequest, polarity: Polarity, kind: Kind?, comment: String,
-                     pictures: List<DocumentFeedback.Picture>) {
+                     pictures: List<DocumentFeedback.Picture>, starred: Boolean = false) {
         val context = applicationContext
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -133,7 +135,7 @@ class LivePageFeedbackActivity : AppCompatActivity() {
                             viewedSha256 = target.pdfSha256)
                     }.getOrNull()
                     LivePageFeedback.create(target, request.quote, polarity, kind, comment, pictures,
-                        ReviewStore(context).originIdentity(), version, load = request.load)
+                        ReviewStore(context).originIdentity(), version, load = request.load, starred = starred)
                 }
             }
             result.onSuccess { saved ->
@@ -185,8 +187,17 @@ class LivePageFeedbackActivity : AppCompatActivity() {
             Kind.OTHER -> editor.reviewFeedbackPolarity.check(R.id.reviewFeedbackOther)
             else -> Unit
         }
+        /** The kind the editor has chosen: null for Like, Dislike, or nothing chosen yet. */
+        fun checkedKind(): Kind? = when (editor.reviewFeedbackPolarity.checkedButtonId) {
+            R.id.reviewFeedbackQuestion -> Kind.QUESTION
+            R.id.reviewFeedbackOther -> Kind.OTHER
+            else -> null
+        }
+        // Off for new feedback; never shown on a comment.
+        val star = FeedbackStar(editor.reviewFeedbackStar.root, starred = false).apply { showFor(checkedKind()) }
         editor.reviewFeedbackPolarity.addOnButtonCheckedListener { _, _, isChecked ->
             if (isChecked) editor.reviewFeedbackCommentLayout.error = null
+            star.showFor(checkedKind())
         }
         val chooseFirst = kind == null
         fun likedOrDisliked() = editor.reviewFeedbackPolarity.checkedButtonId.let {
@@ -242,7 +253,7 @@ class LivePageFeedbackActivity : AppCompatActivity() {
             if (chosen != null && comment.isBlank()) {
                 return@setOnDismissListener finishWith(getString(R.string.review_feedback_not_saved_needs_text))
             }
-            save(request, polarity, chosen, comment, pictures.pictures)
+            save(request, polarity, chosen, comment, pictures.pictures, star.starredFor(chosen))
         }
         created.show()
     }

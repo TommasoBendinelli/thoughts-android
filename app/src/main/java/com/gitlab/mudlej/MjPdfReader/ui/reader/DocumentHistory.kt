@@ -50,6 +50,8 @@ internal data class HistoryComment(
     val htmlPage: String? = null,
     /** The other person of a shared Project who wrote it (the server's `shared_author`), or null for one's own. */
     val sharedAuthor: String? = null,
+    /** Starred document feedback: used for the Mental Model (★ before it). Never a card's or a comment's. */
+    val starred: Boolean = false,
 )
 
 /** A version of the document: its PDF's SHA-256, whether it is the current one, and when it was first commented on. */
@@ -111,6 +113,7 @@ internal fun documentHistory(
             pictures = if (record.isDrawing) 0 else record.pictures.size,
             htmlPage = record.htmlAttachmentPath?.takeIf { record.isInHtmlAttachment && !card },
             sharedAuthor = record.sharedAuthor,
+            starred = !card && record.starred && DocumentFeedback.canStar(record),
         )
     }
     val current = currentSha256?.lowercase()?.takeIf(String::isNotBlank)
@@ -279,6 +282,8 @@ internal class DocumentHistoryController(
                     val page = comment.page?.let { " · p. $it" }.orEmpty()
                     val resolved = if (comment.resolved) " (resolved)" else ""
                     text = buildString {
+                        // Starred: used for the Mental Model.
+                        if (comment.starred) append("★ ")
                         append(comment.label).append(page).append(resolved)
                         // Whose it is, when the other person of a shared Project wrote it.
                         comment.sharedAuthor?.let { append(" · ").append(context.getString(R.string.review_feedback_by, it)) }

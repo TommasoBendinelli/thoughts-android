@@ -810,4 +810,168 @@ class DocumentFeedbackTest {
                 """"media_type":"image/png","width":10,"height":10}}"""))
         })
     }
+
+    // Star: use for the Mental Model ----------------------------------------------------------------
+
+    /** [payload] without the fields every write sets, to compare what else a write kept. */
+    private fun unchangedFields(payload: JsonObject, vararg changed: String): JsonObject = payload.deepCopy().apply {
+        (listOf("revision", "updated_at", "origin_id") + changed).forEach { remove(it) }
+    }
+
+    @Test fun newFeedbackIsUnstarredUnlessStarredInTheEditor() {
+        val like = DocumentFeedback.create(Polarity.POSITIVE, "", anchor(), "android")
+        assertFalse(like.starred)
+        assertFalse(like.payload.has("starred"))
+        val starred = DocumentFeedback.create(Polarity.NEGATIVE, "Too vague.", anchor(), "android", starred = true)
+        assertTrue(starred.starred)
+        assertEquals(JsonParser.parseString("true"), starred.payload.get("starred"))
+        assertEquals(1L, starred.revision)
+        // Kept, read back and sent as written.
+        assertEquals(starred, DocumentFeedback.find(starred.id))
+        assertTrue(DocumentFeedback.find(starred.id)!!.starred)
+        assertTrue(DocumentFeedback.pendingUploads().single { it.entityId == starred.id }.payload.get("starred").asBoolean)
+        val question = DocumentFeedback.create(neutral, "Why?", anchor(), "android", kind = ReviewCardFeedback.Kind.QUESTION, starred = true)
+        assertTrue(question.starred)
+        // A comment is never starred, and nothing is written for one that asks to be.
+        assertThrows(IllegalArgumentException::class.java) {
+            DocumentFeedback.create(neutral, "Fix this.", anchor(), "android", kind = ReviewCardFeedback.Kind.OTHER, starred = true)
+        }
+        assertFalse(DocumentFeedback.create(neutral, "Fix this.", anchor(), "android", kind = ReviewCardFeedback.Kind.OTHER).payload.has("starred"))
+        assertEquals(4, DocumentFeedback.all().size)
+    }
+
+    @Test fun starringALikeIsANewRevisionThatKeepsEveryOtherField() {
+        val stamp = ReviewVersionStamp(pdfSha, true)
+        val like = DocumentFeedback.create(Polarity.POSITIVE, "Clear.", anchor(), "android", Instant.parse("2026-11-30T10:00:00Z"), version = stamp)
+        val starred = DocumentFeedback.setStarred(like.id, true, "android-2", Instant.parse("2026-11-30T10:01:00Z"))!!
+        assertTrue(starred.starred)
+        assertEquals(2L, starred.revision)
+        assertEquals("2026-11-30T10:01:00.000Z", starred.updatedAt)
+        assertEquals("android-2", starred.originId)
+        assertEquals(like.createdAt, starred.createdAt)
+        assertEquals("android", starred.createdOriginId)
+        assertEquals(unchangedFields(like.payload), unchangedFields(starred.payload, "starred"))
+        assertEquals(stamp, ReviewVersionStamp.of(starred.payload))
+        assertEquals(starred, DocumentFeedback.find(like.id))
+        // Starring it again changes nothing; only the latest revision is pending.
+        assertNull(DocumentFeedback.setStarred(like.id, true, "android"))
+        assertEquals(1L, DocumentFeedback.pendingUploads().single().baseRevision)
+        // Unstarring removes the field (no "starred": false) in a revision of its own.
+        val unstarred = DocumentFeedback.setStarred(like.id, false, "android", Instant.parse("2026-11-30T10:02:00Z"))!!
+        assertFalse(unstarred.starred)
+        assertFalse(unstarred.payload.has("starred"))
+        assertEquals(3L, unstarred.revision)
+        assertEquals(unchangedFields(like.payload), unchangedFields(unstarred.payload))
+        assertNull(DocumentFeedback.setStarred(like.id, false, "android"))
+        assertFalse(DocumentFeedback.pendingUploads().single().payload.has("starred"))
+    }
+
+    @Test fun aDrawingFromTheMacIsStarredWithItsStrokesAsTheyAre() {
+        DocumentFeedback.installServer(listOf(drawing()))
+        val starred = DocumentFeedback.setStarred(feedbackId, true, "android", Instant.parse("2026-11-30T10:00:00Z"))!!
+        assertTrue(starred.isDrawing)
+        assertTrue(starred.starred)
+        assertEquals(2L, starred.revision)
+        assertEquals(2, starred.strokes.size)
+        // The strokes, with the field this client does not know, and everything else as the Mac wrote it.
+        assertEquals(unchangedFields(drawing()), unchangedFields(starred.payload, "starred"))
+        assertEquals(DocumentFeedback.parse(starred.payload), DocumentFeedback.find(feedbackId))
+        assertEquals(listOf(feedbackId), DocumentFeedback.pendingUploads().map { it.entityId })
+        // A drawing is still not edited here otherwise.
+        assertThrows(IllegalArgumentException::class.java) { DocumentFeedback.edit(feedbackId, Polarity.POSITIVE, "x", "android") }
+        val unstarred = DocumentFeedback.setStarred(feedbackId, false, "android")!!
+        assertEquals(3L, unstarred.revision)
+        assertEquals(unchangedFields(drawing()), unchangedFields(unstarred.payload))
+    }
+
+    @Test fun aTextBoxFromTheMacIsStarredWithItsTextAndPlaceAsTheyAre() {
+        DocumentFeedback.installServer(listOf(textBox()))
+        val starred = DocumentFeedback.setStarred(feedbackId, true, "android", Instant.parse("2026-11-30T10:00:00Z"))!!
+        assertTrue(starred.isTextBox)
+        assertTrue(starred.starred)
+        assertEquals(2L, starred.revision)
+        assertEquals("Why not the median?\nOr the mode.", starred.comment)
+        assertEquals(DocumentFeedback.parse(textBox())!!.textBox, starred.textBox)
+        assertEquals(unchangedFields(textBox()), unchangedFields(starred.payload, "starred"))
+        // Its pictures are still added as before, and the star stays.
+        val picture = DocumentFeedback.Picture("e".repeat(64), DocumentFeedback.MEDIA_PNG, 10, 10)
+        val pictured = DocumentFeedback.editPictures(feedbackId, listOf(picture), "android")!!
+        assertTrue(pictured.starred)
+        assertEquals(3L, pictured.revision)
+    }
+
+    @Test fun aCommentIsNeverStarred() {
+        val comment = DocumentFeedback.create(neutral, "Fix this.", anchor(), "android", kind = ReviewCardFeedback.Kind.OTHER)
+        assertFalse(DocumentFeedback.canStar(comment))
+        assertThrows(IllegalArgumentException::class.java) { DocumentFeedback.setStarred(comment.id, true, "android") }
+        assertThrows(IllegalArgumentException::class.java) { DocumentFeedback.setStarred(comment.id, false, "android") }
+        assertThrows(IllegalArgumentException::class.java) {
+            DocumentFeedback.edit(comment.id, neutral, "Fix this.", "android", kind = ReviewCardFeedback.Kind.OTHER, starred = true)
+        }
+        // Nothing was written: the first revision is the one pending.
+        assertEquals(comment, DocumentFeedback.find(comment.id))
+        assertNull(DocumentFeedback.pendingUploads().single().baseRevision)
+        // Everything else can be, and a deleted record cannot.
+        assertTrue(DocumentFeedback.canStar(DocumentFeedback.create(Polarity.POSITIVE, "", anchor(), "android")))
+        assertTrue(DocumentFeedback.canStar(DocumentFeedback.parse(drawing())!!))
+        assertTrue(DocumentFeedback.canStar(DocumentFeedback.parse(textBox())!!))
+        val gone = DocumentFeedback.create(Polarity.POSITIVE, "", anchor(), "android")
+        val tombstone = DocumentFeedback.remove(gone.id, "android")!!
+        assertFalse(DocumentFeedback.canStar(tombstone))
+        assertThrows(IllegalArgumentException::class.java) { DocumentFeedback.setStarred(gone.id, true, "android") }
+    }
+
+    @Test fun aStarredRecordFromTheServerKeepsItsStarThroughEdits() {
+        val fromServer = JsonParser.parseString(example).asJsonObject.apply { addProperty("starred", true) }
+        val parsed = DocumentFeedback.parse(fromServer)!!
+        assertTrue(parsed.starred)
+        DocumentFeedback.installServer(listOf(fromServer))
+        assertEquals(fromServer, DocumentFeedback.find(feedbackId)!!.payload)
+        // An edit of anything else keeps the star (and the fields this client does not know).
+        val edited = DocumentFeedback.edit(feedbackId, Polarity.NEGATIVE, "Not this.", "android", Instant.parse("2026-11-30T10:00:00Z"))!!
+        assertTrue(edited.starred)
+        assertEquals("S3", edited.payload.get("study_label").asString)
+        val question = DocumentFeedback.edit(feedbackId, neutral, "Why this?", "android", kind = ReviewCardFeedback.Kind.QUESTION)!!
+        assertTrue(question.starred)
+        assertTrue(DocumentFeedback.resolve(feedbackId, true, "android")!!.starred)
+        // The star alone is an edit too.
+        val unstarred = DocumentFeedback.edit(feedbackId, neutral, "Why this?", "android", kind = ReviewCardFeedback.Kind.QUESTION, starred = false)!!
+        assertFalse(unstarred.payload.has("starred"))
+        assertEquals(question.revision + 2, unstarred.revision)
+        assertNull(DocumentFeedback.edit(feedbackId, neutral, "Why this?", "android", kind = ReviewCardFeedback.Kind.QUESTION, starred = false))
+        val again = DocumentFeedback.edit(feedbackId, neutral, "Why this?", "android", kind = ReviewCardFeedback.Kind.QUESTION, starred = true)!!
+        assertTrue(again.starred)
+        // Becoming a comment takes the star away.
+        val comment = DocumentFeedback.edit(feedbackId, neutral, "Why this?", "android", kind = ReviewCardFeedback.Kind.OTHER)!!
+        assertFalse(comment.starred)
+        assertFalse(comment.payload.has("starred"))
+    }
+
+    @Test fun starredFalseOrAnotherValueFromElsewhereIsNotStarredAndIsKept() {
+        val unstarred = JsonParser.parseString(example).asJsonObject.apply { addProperty("starred", false) }
+        assertFalse(DocumentFeedback.parse(unstarred)!!.starred)
+        assertFalse(DocumentFeedback.parse(JsonParser.parseString(example).asJsonObject.apply { addProperty("starred", "yes") })!!.starred)
+        DocumentFeedback.installServer(listOf(unstarred))
+        // Not starred already: nothing to write; an edit of something else leaves the field as it was.
+        assertNull(DocumentFeedback.setStarred(feedbackId, false, "android"))
+        val edited = DocumentFeedback.edit(feedbackId, Polarity.NEGATIVE, "", "android")!!
+        assertEquals(JsonParser.parseString("false"), edited.payload.get("starred"))
+        assertTrue(DocumentFeedback.setStarred(feedbackId, true, "android")!!.payload.get("starred").asBoolean)
+    }
+
+    @Test fun aStarredHighlightKeepsItsStarOnItsNewPassage() {
+        val like = DocumentFeedback.create(Polarity.POSITIVE, "", anchor(), "android", starred = true)
+        val moved = DocumentFeedback.replacePassage(like.id, Polarity.POSITIVE, "", widerAnchor(), "android").created
+        assertTrue(moved.starred)
+        assertTrue(DocumentFeedback.find(like.id)!!.deleted)
+        // The editor's star goes with it, and a comment has none.
+        assertFalse(DocumentFeedback.replacePassage(moved.id, Polarity.POSITIVE, "", anchor(), "android", starred = false).created.payload.has("starred"))
+        val starredAgain = DocumentFeedback.create(Polarity.POSITIVE, "", anchor(), "android", starred = true)
+        val comment = DocumentFeedback.replacePassage(starredAgain.id, neutral, "Fix this.", widerAnchor(), "android",
+            kind = ReviewCardFeedback.Kind.OTHER).created
+        assertFalse(comment.starred)
+        assertThrows(IllegalArgumentException::class.java) {
+            DocumentFeedback.replacePassage(comment.id, neutral, "Fix this.", anchor(), "android", kind = ReviewCardFeedback.Kind.OTHER, starred = true)
+        }
+    }
 }

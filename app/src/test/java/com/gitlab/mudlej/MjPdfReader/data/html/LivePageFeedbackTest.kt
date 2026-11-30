@@ -313,6 +313,25 @@ class LivePageFeedbackTest {
             "- Disliked (in the HTML page $path): \"Validation loss\" — Too noisy\n"))
     }
 
+    @Test fun feedbackStarredInTheEditorIsSavedStarredAndHistoryMarksIt() {
+        val like = LivePageFeedback.create(target, quote, Polarity.POSITIVE, null, "", emptyList(), "o", now = now)
+        assertFalse(like.payload.has("starred"))
+        val starred = LivePageFeedback.create(target, quote, Polarity.NEUTRAL, Kind.QUESTION, "Which run?", emptyList(), "o",
+            now = now.plusSeconds(1), starred = true)
+        assertTrue(starred.starred)
+        assertEquals("html_attachment", starred.payload.get("view").asString)
+        assertTrue(DocumentFeedback.find(starred.id)!!.starred)
+        // A comment is never starred.
+        assertThrows(IllegalArgumentException::class.java) {
+            LivePageFeedback.create(target, quote, Polarity.NEUTRAL, Kind.OTHER, "Why?", emptyList(), "o", now = now, starred = true)
+        }
+        // History puts a star before the starred one only.
+        val comments = documentHistory(pdfSha, listOf(like, starred), emptyList()).single().comments
+        assertEquals(listOf(false, true), comments.map { it.starred })
+        // Starred later, as any feedback can be.
+        assertTrue(DocumentFeedback.setStarred(like.id, true, "o")!!.starred)
+    }
+
     // ---- A load is a version (html-live-pages.md §2.1) ----------------------------------------------
 
     private val address = LivePageAddress.parse("http://server:18770/runs?tab=loss")!!

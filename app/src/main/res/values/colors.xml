@@ -65,4 +65,6 @@
     <color name="review_feedback_on_selected">#FFFFFF</color>
     <color name="review_feedback_question">#1565C0</color>
     <color name="review_feedback_comment">#5E35B1</color>
+    <!-- Starred document feedback (used for the Mental Model). -->
+    <color name="review_feedback_star">#F9A825</color>
 </resources>

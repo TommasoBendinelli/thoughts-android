@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written for Thoughts. License is GPLv3. -->
+<!-- The star of document feedback: amber when starred (used for the Mental Model), quiet when not. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="@color/review_feedback_star" android:state_checked="true" />
+    <item android:color="?attr/colorOnSurfaceVariant" />
+</selector>

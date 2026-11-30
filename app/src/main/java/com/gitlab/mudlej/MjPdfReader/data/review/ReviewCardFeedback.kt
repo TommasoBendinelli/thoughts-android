@@ -129,6 +129,12 @@ object ReviewCardFeedback {
         /** Pictures added to the comment (document-feedback.md §12), oldest first; empty if it has none. */
         val pictures: List<DocumentFeedback.Picture> by lazy { DocumentFeedback.picturesOf(payload).orEmpty() }
         val resolvedAt: String? get() = payload.string("resolved_at").takeIf(String::isNotEmpty)
+        /**
+         * Starred document feedback (`starred`: true): "use this feedback for the Mental Model", the
+         * page an agent writes about what the user knows from starred feedback alone. Absent or false
+         * is not starred. Never a comment (kind other) or card feedback ([DocumentFeedback.canStar]).
+         */
+        val starred: Boolean get() = payload.get("starred")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean == true
         val revision: Long get() = payload.get("revision")?.takeIf { it.isNumber() }?.asLong ?: 1L
         val createdAt: String get() = payload.string("created_at")
         val updatedAt: String get() = payload.string("updated_at")

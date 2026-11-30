@@ -37,6 +37,11 @@ import java.util.UUID
  * the page (`anchor.html_attachment`) and its `page_state`; it has no regions and is never drawn on
  * the PDF. A drawing made in a page (§10.1) is not kept here. Feedback on a live page also carries
  * the load it was given on (`anchor.live`): each load is a version of the page ([shownOnPage]).
+ *
+ * A like, a dislike, a question, a drawing or a text box can be starred (`starred`: true, [canStar]):
+ * "use this feedback for the Mental Model", the page an agent writes about what the user knows, from
+ * starred feedback alone. A comment (kind other) never is. Starring and unstarring are edits (a new
+ * revision); unstarring removes the field. The server keeps the field as it keeps any other.
  */
 object DocumentFeedback {
     const val ENTITY_TYPE = "document_feedback"
@@ -277,6 +282,19 @@ object DocumentFeedback {
     fun offeredAsEarlier(record: Feedback, displayedSha256: String): Boolean =
         !record.isPageMark && !record.isInHtmlAttachment && !shownOn(record, displayedSha256)
 
+    // ---- Star (use for the Mental Model) --------------------------------------------------------
+
+    /** Whether a record of kind [kind] can be starred: a like, a dislike, a question, a drawing or a text box; never a comment. */
+    fun canStar(kind: Kind?): Boolean = kind != Kind.OTHER
+
+    /** Whether [record] can be starred or unstarred: document feedback in effect that is no comment ([canStar]). */
+    fun canStar(record: Feedback): Boolean = record.cardId.isEmpty() && !record.deleted && canStar(record.kind)
+
+    /** Writes the star into [payload]: `"starred": true`, or no field at all when not starred. */
+    private fun putStarred(payload: JsonObject, starred: Boolean) {
+        if (starred) payload.addProperty("starred", true) else payload.remove("starred")
+    }
+
     // ---- Versions of a page (html-live-pages.md §2.1) -------------------------------------------
 
     /** What joins the SHA-256 of a live page's stub and its load in a [pageVersion]. */
@@ -386,24 +404,29 @@ object DocumentFeedback {
         kind: Kind? = null,
         /** Pictures added while writing it, already kept by [FeedbackPictures] (spec §12). */
         pictures: List<Picture> = emptyList(),
+        /** Starred in the editor before it closed: use it for the Mental Model. Never a comment ([canStar]). */
+        starred: Boolean = false,
     ): Feedback {
         anchorProblem(anchor)?.let { throw IllegalArgumentException(it) }
         require((polarity == Polarity.NEUTRAL) == (kind != null)) { "A kind goes with a neutral polarity." }
         require(kind != Kind.DRAWING && kind != Kind.TEXT) { "Drawings and text boxes are made on the Mac." }
+        require(!starred || canStar(kind)) { "A comment is not starred." }
         pictureProblem(pictures)?.let { throw IllegalArgumentException(it) }
         val id = UUID.randomUUID().toString()
         val time = ReviewCardFeedback.timestamp(now.truncatedTo(ChronoUnit.MILLIS))
         val payload = ReviewCardFeedback.newPayload(id, null, polarity, ReviewCardFeedback.cleanComment(comment), anchor, time, originId)
         kind?.let { payload.addProperty("kind", it.wire) }
         putPictures(payload, pictures)
+        putStarred(payload, starred)
         val feedback = Feedback(ReviewVersionStamp.put(payload, version))
         write(load() + (id to Entry(feedback, pending = true, serverKnown = false)))
         return feedback
     }
 
     /**
-     * Saves a new polarity, kind, comment and pictures ([pictures] null keeps them); null when nothing
-     * changed (no new revision is written). The anchor stays as the first write made it (spec §3).
+     * Saves a new polarity, kind, comment, pictures ([pictures] null keeps them) and star ([starred]
+     * null keeps it); null when nothing changed (no new revision is written). A record that becomes a
+     * comment (kind other) loses its star ([canStar]). The anchor stays as the first write made it (spec §3).
      */
     @Synchronized
     fun edit(
@@ -415,8 +438,10 @@ object DocumentFeedback {
         version: ReviewVersionStamp? = null,
         kind: Kind? = null,
         pictures: List<Picture>? = null,
+        starred: Boolean? = null,
     ): Feedback? {
         require((polarity == Polarity.NEUTRAL) == (kind != null)) { "A kind goes with a neutral polarity." }
+        require(starred != true || canStar(kind)) { "A comment is not starred." }
         val entry = requireNotNull(load()[id]) { "No such feedback" }
         require(!entry.feedback.deleted) { "This feedback was deleted." }
         require(!entry.feedback.isPageMark && kind != Kind.DRAWING && kind != Kind.TEXT) {
@@ -425,7 +450,10 @@ object DocumentFeedback {
         pictures?.let { pictureProblem(it)?.let { problem -> throw IllegalArgumentException(problem) } }
         val text = ReviewCardFeedback.cleanComment(comment)
         val picturesChanged = pictures != null && pictures != entry.feedback.pictures
-        if (entry.feedback.polarity == polarity && entry.feedback.kind == kind && entry.feedback.comment == text && !picturesChanged) return null
+        val star = canStar(kind) && (starred ?: entry.feedback.starred)
+        val starChanged = star != entry.feedback.starred
+        if (entry.feedback.polarity == polarity && entry.feedback.kind == kind && entry.feedback.comment == text && !picturesChanged &&
+            !starChanged) return null
         val next = ReviewCardFeedback.nextRevision(entry.feedback, now, originId) {
             addProperty("polarity", polarity.wire)
             addProperty("comment", text)
@@ -435,6 +463,8 @@ object DocumentFeedback {
                 remove("resolved_at") // Only a question or another comment is resolved.
             }
             if (picturesChanged) putPictures(this, pictures.orEmpty())
+            // An unchanged star stays as it was written.
+            if (starChanged) putStarred(this, star)
             ReviewVersionStamp.put(this, version)
         }
         write(load() + (id to entry.copy(feedback = next, pending = true)))
@@ -453,6 +483,22 @@ object DocumentFeedback {
         pictureProblem(pictures)?.let { throw IllegalArgumentException(it) }
         if (entry.feedback.pictures == pictures) return null
         val next = ReviewCardFeedback.nextRevision(entry.feedback, now, originId) { putPictures(this, pictures) }
+        write(load() + (id to entry.copy(feedback = next, pending = true)))
+        return next
+    }
+
+    /**
+     * Stars [id] for the Mental Model, or takes the star away (the field is removed); null when
+     * nothing changes. Any feedback in effect but a comment ([canStar]), drawings and text boxes from
+     * the Mac included, whose strokes, text and place stay as they are, as does every other field.
+     */
+    @Synchronized
+    fun setStarred(id: String, starred: Boolean, originId: String, now: Instant = Instant.now()): Feedback? {
+        val entry = requireNotNull(load()[id]) { "No such feedback" }
+        require(!entry.feedback.deleted) { "This feedback was deleted." }
+        require(canStar(entry.feedback)) { "A comment is not starred." }
+        if (entry.feedback.starred == starred) return null
+        val next = ReviewCardFeedback.nextRevision(entry.feedback, now, originId) { putStarred(this, starred) }
         write(load() + (id to entry.copy(feedback = next, pending = true)))
         return next
     }
@@ -504,9 +550,9 @@ object DocumentFeedback {
 
     /**
      * Moves highlight [id] to another passage. The anchor is fixed by the first write (spec §3), so
-     * a new record takes [anchor] with [polarity], [kind], [comment] and [pictures] (null: the old
-     * one's), and the old one's resolved state, and the old one is deleted, in one write: both sync
-     * like any create and delete.
+     * a new record takes [anchor] with [polarity], [kind], [comment], [pictures] and [starred] (null:
+     * the old one's; a comment is never starred), and the old one's resolved state, and the old one
+     * is deleted, in one write: both sync like any create and delete.
      */
     @Synchronized
     fun replacePassage(
@@ -519,9 +565,11 @@ object DocumentFeedback {
         version: ReviewVersionStamp? = null,
         kind: Kind? = null,
         pictures: List<Picture>? = null,
+        starred: Boolean? = null,
     ): ReviewCardFeedback.Replacement {
         anchorProblem(anchor)?.let { throw IllegalArgumentException(it) }
         require((polarity == Polarity.NEUTRAL) == (kind != null)) { "A kind goes with a neutral polarity." }
+        require(starred != true || canStar(kind)) { "A comment is not starred." }
         pictures?.let { pictureProblem(it)?.let { problem -> throw IllegalArgumentException(problem) } }
         val entries = load()
         val entry = requireNotNull(entries[id]) { "No such feedback" }
@@ -535,6 +583,7 @@ object DocumentFeedback {
         // The old record's entries as they were, unknown fields included, unless the pictures changed.
         entry.feedback.payload.get("pictures")?.takeIf { it.isJsonArray }?.let { payload.add("pictures", it.deepCopy()) }
         putPictures(payload, pictures ?: entry.feedback.pictures)
+        putStarred(payload, canStar(kind) && (starred ?: entry.feedback.starred))
         // Who wrote it, when the other person of a shared Project did (server-set shared_author,
         // project-links.md §15.5), goes with the comment as it was; the server decides what it keeps.
         entry.feedback.payload.get("shared_author")?.let { payload.add("shared_author", it.deepCopy()) }

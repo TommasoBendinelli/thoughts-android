@@ -160,9 +160,11 @@ object LivePageFeedback {
         now: Instant = Instant.now(),
         /** The load of the live page the passage was marked on; null when none had finished. */
         load: ReviewCardFeedback.LiveLoad? = null,
+        /** Starred in the editor: use it for the Mental Model ([DocumentFeedback.canStar]: never a comment). */
+        starred: Boolean = false,
     ): Feedback {
         require(target.valid) { "This page has no Library document to belong to." }
-        return DocumentFeedback.create(polarity, comment, anchor(target, quote, load), originId, now, version, kind, pictures)
+        return DocumentFeedback.create(polarity, comment, anchor(target, quote, load), originId, now, version, kind, pictures, starred)
     }
 
     /**

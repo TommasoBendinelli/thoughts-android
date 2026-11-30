@@ -10,6 +10,9 @@
     <string name="review_feedback_kind_other">Comment</string>
     <string name="review_feedback_resolve">Resolve</string>
     <string name="review_feedback_reopen">Reopen</string>
+    <!-- The star of document feedback: starred feedback is what the Mental Model is written from. -->
+    <string name="feedback_star">Use for the Mental Model</string>
+    <string name="feedback_star_description">Star: use this feedback for the Mental Model</string>
     <string name="review_feedback_needs_text">Write it first.</string>
     <string name="review_feedback_not_saved_needs_text">Not saved: a question or a comment needs its text.</string>
     <!-- Feedback opens with nothing chosen (one Feedback button instead of Like and Dislike, 28 Nov 2026). -->

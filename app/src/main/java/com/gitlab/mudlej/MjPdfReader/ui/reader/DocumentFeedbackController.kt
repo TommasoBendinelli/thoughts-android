@@ -24,6 +24,7 @@ import com.gitlab.mudlej.MjPdfReader.data.sync.ThoughtsSyncScheduler
 import com.gitlab.mudlej.MjPdfReader.databinding.ActivityMainBinding
 import com.gitlab.mudlej.MjPdfReader.databinding.DialogReviewFeedbackBinding
 import com.gitlab.mudlej.MjPdfReader.databinding.ViewFeedbackPicturesBinding
+import com.gitlab.mudlej.MjPdfReader.databinding.ViewFeedbackStarBinding
 import com.gitlab.mudlej.MjPdfReader.ui.reader.annotation.ReviewFeedbackActions
 import com.gitlab.mudlej.MjPdfReader.ui.review.DOCUMENT_FEEDBACK_PAGE_WINDOW
 import com.gitlab.mudlej.MjPdfReader.ui.review.FeedbackAnswerText
@@ -68,6 +69,11 @@ import kotlinx.coroutines.withContext
  * photo with the camera app or picks pictures with the system photo picker (no permission needed,
  * [FeedbackPictureSources]); each is made smaller and kept on this phone and saved with the comment
  * when the editor closes. Sync sends it once the server takes pictures.
+ *
+ * The editor of a like, a dislike or a question, and the window of a drawing or a text box, has a star
+ * ([FeedbackStar]): "Use for the Mental Model". It is off for new feedback, never on a comment (kind
+ * other), and saved with the rest when the window closes ([DocumentFeedback.edit],
+ * [DocumentFeedback.setStarred] for a drawing or a text box from the Mac).
  */
 internal class DocumentFeedbackController(
     private val activity: MainActivity,
@@ -96,8 +102,14 @@ internal class DocumentFeedbackController(
     private var dialog: Dialog? = null
     private var currentPage = 0
 
-    /** What the editor holds: the polarity, kind, comment and pictures to save. */
-    private data class Choice(val polarity: Polarity, val kind: Kind?, val comment: String, val pictures: List<DocumentFeedback.Picture>)
+    /** What the editor holds: the polarity, kind, comment, pictures and star to save (a comment is never starred). */
+    private data class Choice(
+        val polarity: Polarity,
+        val kind: Kind?,
+        val comment: String,
+        val pictures: List<DocumentFeedback.Picture>,
+        val starred: Boolean,
+    )
 
     /** The highlight whose passage is being changed, with what it keeps. */
     private class PassageChange(val feedback: Feedback, val choice: Choice)
@@ -341,7 +353,7 @@ internal class DocumentFeedbackController(
                 showEditor(null, exact, kind, chooseFirst = action == ReviewFeedbackActions.Action.FEEDBACK) { choice ->
                     save {
                         DocumentFeedback.create(choice.polarity, choice.comment, anchor(), originId(), version = versionOf(displayed),
-                            kind = choice.kind, pictures = choice.pictures)
+                            kind = choice.kind, pictures = choice.pictures, starred = choice.starred)
                     }
                 }
             }
@@ -402,11 +414,11 @@ internal class DocumentFeedbackController(
         val placement = placements[record.id]?.takeIf { it.state != ReviewFeedbackAnchoring.State.ORPHANED && it.regions.isNotEmpty() }
         val changePassage: ((Choice) -> Unit)? = placement?.let { placed -> { choice -> startPassageChange(record, placed, choice) } }
         showEditor(record, record.exact, record.kind, changePassage) { choice ->
-            // Only a changed polarity, kind, comment or pictures writes a new revision.
+            // Only a changed polarity, kind, comment, pictures or star writes a new revision.
             val displayed = displayed()
             save {
                 DocumentFeedback.edit(record.id, choice.polarity, choice.comment, originId(), version = displayed?.let(::versionOf),
-                    kind = choice.kind, pictures = choice.pictures)
+                    kind = choice.kind, pictures = choice.pictures, starred = choice.starred)
             }
         }
     }
@@ -427,39 +439,49 @@ internal class DocumentFeedbackController(
     }
 
     /**
-     * A drawing or a text box: its comment (a text box's text) and dates, changed on the Mac. A text box
-     * also shows its pictures, and pictures can be added and removed here: closing saves them (§12).
+     * A drawing or a text box: its comment (a text box's text) and dates, changed on the Mac, and its
+     * star. A text box also shows its pictures, and pictures can be added and removed here: closing
+     * saves them (§12) and the star.
      */
     private fun showPageMark(record: Feedback) {
         val message = listOf(record.comment, dates(record)).filter(String::isNotEmpty).joinToString("\n\n")
         val builder = MaterialAlertDialogBuilder(activity)
             .setTitle(if (record.isTextBox) R.string.review_feedback_text_box else R.string.review_feedback_drawing)
             .setPositiveButton(android.R.string.ok, null)
+        val content = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val padding = (24 * activity.resources.displayMetrics.density).toInt()
+            setPadding(padding, (8 * activity.resources.displayMetrics.density).toInt(), padding, 0)
+        }
+        content.addView(android.widget.TextView(activity).apply {
+            text = message
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+            setTextIsSelectable(true)
+        })
+        // Only the star is changed here for a drawing or a text box from the Mac (setStarred), as for any other feedback.
+        val starButton = ViewFeedbackStarBinding.inflate(activity.layoutInflater, content, false).root
+        content.addView(starButton)
+        val star = FeedbackStar(starButton, record.starred).apply { showFor(record.kind) }
         var strip: FeedbackPictureStrip? = null
         if (record.isTextBox) {
-            val content = android.widget.LinearLayout(activity).apply {
-                orientation = android.widget.LinearLayout.VERTICAL
-                val padding = (24 * activity.resources.displayMetrics.density).toInt()
-                setPadding(padding, (8 * activity.resources.displayMetrics.density).toInt(), padding, 0)
-            }
-            content.addView(android.widget.TextView(activity).apply {
-                text = message
-                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
-                setTextIsSelectable(true)
-            })
             val pictures = ViewFeedbackPicturesBinding.inflate(activity.layoutInflater, content, false)
             content.addView(pictures.root)
             strip = pictureStrip(pictures, record.pictures)
-            builder.setView(android.widget.ScrollView(activity).apply { addView(content) })
-        } else builder.setMessage(message)
+        }
+        builder.setView(android.widget.ScrollView(activity).apply { addView(content) })
         val created = builder.create()
         dialog?.dismiss()
         dialog = created
         created.setOnDismissListener {
             if (dialog === created) dialog = null
-            val chosen = strip ?: return@setOnDismissListener
-            chosen.closed = true
-            if (chosen.pictures != record.pictures) save { DocumentFeedback.editPictures(record.id, chosen.pictures, originId()) }
+            strip?.closed = true
+            val pictures = strip?.pictures?.takeIf { it != record.pictures }
+            val starred = star.starred.takeIf { it != record.starred && DocumentFeedback.canStar(record) }
+            if (pictures == null && starred == null) return@setOnDismissListener
+            save {
+                val pictured = pictures?.let { DocumentFeedback.editPictures(record.id, it, originId()) }
+                starred?.let { DocumentFeedback.setStarred(record.id, it, originId()) } ?: pictured
+            }
         }
         created.show()
     }
@@ -505,8 +527,17 @@ internal class DocumentFeedbackController(
                 else -> R.id.reviewFeedbackLike
             })
         }
+        /** The kind the editor has chosen: null for Like, Dislike, or nothing chosen yet. */
+        fun checkedKind(): Kind? = when (editor.reviewFeedbackPolarity.checkedButtonId) {
+            R.id.reviewFeedbackQuestion -> Kind.QUESTION
+            R.id.reviewFeedbackOther -> Kind.OTHER
+            else -> null
+        }
+        // Off for new feedback; never shown on a comment.
+        val star = FeedbackStar(editor.reviewFeedbackStar.root, existing?.starred == true).apply { showFor(checkedKind()) }
         editor.reviewFeedbackPolarity.addOnButtonCheckedListener { _, _, isChecked ->
             if (isChecked) editor.reviewFeedbackCommentLayout.error = null
+            star.showFor(checkedKind())
         }
         editor.reviewFeedbackCommentLayout.hint = activity.getString(R.string.review_feedback_comment_hint_any)
         if (existing?.kind != null) {
@@ -558,7 +589,7 @@ internal class DocumentFeedbackController(
                 if (!quiet) editor.reviewFeedbackCommentLayout.error = activity.getString(R.string.review_feedback_needs_text)
                 return null
             }
-            return Choice(polarity, chosen, comment, pictures.pictures)
+            return Choice(polarity, chosen, comment, pictures.pictures, star.starredFor(chosen))
         }
         // Done, or closing the editor, saves it, unless Delete, Resolve or Change passage took over. Done keeps a
         // question or comment without text open and says so; closing it then tells that it was not saved.
@@ -585,7 +616,8 @@ internal class DocumentFeedbackController(
                 return@setOnDismissListener
             }
             if (existing != null && choice.polarity == existing.polarity && choice.kind == existing.kind &&
-                ReviewCardFeedback.cleanComment(choice.comment) == existing.comment && choice.pictures == existing.pictures) return@setOnDismissListener
+                ReviewCardFeedback.cleanComment(choice.comment) == existing.comment && choice.pictures == existing.pictures &&
+                choice.starred == existing.starred) return@setOnDismissListener
             onSave(choice)
         }
         editor.reviewFeedbackChangePassage.setOnClickListener {
@@ -603,7 +635,7 @@ internal class DocumentFeedbackController(
             val displayed = displayed()
             save {
                 val edited = DocumentFeedback.edit(record.id, choice.polarity, choice.comment, originId(),
-                    version = displayed?.let(::versionOf), kind = choice.kind, pictures = choice.pictures)
+                    version = displayed?.let(::versionOf), kind = choice.kind, pictures = choice.pictures, starred = choice.starred)
                 if (choice.kind != null) DocumentFeedback.resolve(record.id, record.resolvedAt == null, originId()) ?: edited else edited
             }
         }
@@ -655,10 +687,10 @@ internal class DocumentFeedbackController(
         val old = change.feedback
         val choice = change.choice
         if (exact == old.exact && displayed.sha256.equals(old.pdfSha256, ignoreCase = true)) {
-            // The same passage: only an edited polarity, kind, comment or pictures is saved.
+            // The same passage: only an edited polarity, kind, comment, pictures or star is saved.
             save {
                 DocumentFeedback.edit(old.id, choice.polarity, choice.comment, originId(), version = versionOf(displayed),
-                    kind = choice.kind, pictures = choice.pictures)
+                    kind = choice.kind, pictures = choice.pictures, starred = choice.starred)
             }
             return
         }
@@ -671,7 +703,8 @@ internal class DocumentFeedbackController(
                 .show()
         }) {
             DocumentFeedback.replacePassage(old.id, choice.polarity, choice.comment, anchor(), originId(),
-                version = versionOf(displayed), kind = choice.kind, pictures = choice.pictures).also { replacement = it }.created
+                version = versionOf(displayed), kind = choice.kind, pictures = choice.pictures, starred = choice.starred)
+                .also { replacement = it }.created
         }
     }
 
