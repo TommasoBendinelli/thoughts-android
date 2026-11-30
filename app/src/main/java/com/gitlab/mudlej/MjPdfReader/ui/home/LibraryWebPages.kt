@@ -40,7 +40,10 @@ internal fun libraryWebPageTitle(head: String): String? {
     return simplified(Jsoup.parse(match.groupValues[1]).text()).takeIf(String::isNotEmpty)
 }
 
-/** The pages of [project]: those directly in one of its source folders' `tex/support/html`, folder by folder, by name. */
+/**
+ * The pages of [project]: those directly in one of its source folders' `tex/support/html`, in
+ * alphabetical order of the titles the rows show (across its folders), as on the desktop.
+ */
 internal fun libraryWebPagesOf(project: JsonObject, pages: List<LibraryWebPage>): List<LibraryWebPage> {
     val folders = project.getAsJsonObject("project_configuration")?.getAsJsonArray("source_folders")
         ?.mapNotNull { it.takeIf { value -> value.isJsonObject }?.asJsonObject?.get("path")?.takeIf { path -> path.isJsonPrimitive }?.asString }
@@ -51,8 +54,8 @@ internal fun libraryWebPagesOf(project: JsonObject, pages: List<LibraryWebPage>)
         pages.filter { page ->
             val path = DefaultFolder.rewriteLegacyDefaultFolder(page.path)
             path.startsWith(prefix) && '/' !in path.removePrefix(prefix) && path.endsWith(".html", ignoreCase = true)
-        }.sortedBy { it.path.substringAfterLast('/') }
-    }
+        }
+    }.sortedWith(compareBy(libraryNameOrder()) { it.title })
 }
 
 private fun simplified(text: String) = text.replace(Regex("\\s+"), " ").trim()

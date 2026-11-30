@@ -46,9 +46,37 @@ internal fun libraryDocumentImported(document: JsonObject): Boolean {
 
 /**
  * A project's documents as its Library lists them: those built from sources (LaTeX, Markdown) first,
- * then imported PDFs, each in the Project's order, as on the desktop.
+ * then imported PDFs, each group in alphabetical order of its names, as on the desktop.
  */
 internal fun libraryDocumentsInListOrder(documents: List<JsonObject>): List<JsonObject> {
     val (imported, sourced) = documents.partition(::libraryDocumentImported)
-    return sourced + imported
+    val byName = compareBy(libraryNameOrder()) { document: JsonObject ->
+        document.get("name")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
+    }
+    return sourced.sortedWith(byName) + imported.sortedWith(byName)
+}
+
+/**
+ * Names in the order people read them, as the desktop's Library sorts them: case does not count and
+ * numbers count as numbers ("page 2" before "page 10"). A new comparator per sort: Collator is not
+ * thread-safe.
+ */
+internal fun libraryNameOrder(): Comparator<String> {
+    val collator = java.text.Collator.getInstance().apply { strength = java.text.Collator.SECONDARY }
+    val chunk = Regex("[0-9]+|[^0-9]+")
+    return Comparator { left, right ->
+        val a = chunk.findAll(left).map { it.value }.toList()
+        val b = chunk.findAll(right).map { it.value }.toList()
+        for (i in 0 until minOf(a.size, b.size)) {
+            val x = a[i]
+            val y = b[i]
+            val result = if (x[0] in '0'..'9' && y[0] in '0'..'9') {
+                val nx = x.trimStart('0')
+                val ny = y.trimStart('0')
+                if (nx.length != ny.length) nx.length - ny.length else nx.compareTo(ny)
+            } else collator.compare(x, y)
+            if (result != 0) return@Comparator result
+        }
+        a.size - b.size
+    }
 }

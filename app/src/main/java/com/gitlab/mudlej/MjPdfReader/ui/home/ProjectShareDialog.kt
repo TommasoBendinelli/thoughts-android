@@ -23,18 +23,18 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /**
- * Share… in a Project's menu (thoughts-server protocol/project-links.md 14): who has the Project, Stop
- * sharing, and sharing with a username or inviting an email address. An invitation goes out from the
- * owner's own email app; the server sends no email.
+ * Share… in a Project's menu (thoughts-server protocol/project-links.md 14, 16): everyone who has the Project,
+ * each with Stop sharing, and sharing with one more username or inviting an email address (a Project is shared
+ * with several people at once). An invitation goes out from the owner's own email app; the server sends no email.
  *
  * [request] is FedoraRepository.serverJson: (method, path, body) to (HTTP status, answer). [onLinks] gets the
- * Library's links (GET /v1/project-links) each time the dialog reads them, so the Library shows the same.
+ * Library's links (GET /v1/project-links, every one) each time the dialog reads them, so the Library shows the same.
  */
 internal class ProjectShareDialog(
     private val context: Context,
     private val scope: CoroutineScope,
     private val project: JsonObject,
-    private val onLinks: (Map<String, ProjectShares.LinkState>) -> Unit = {},
+    private val onLinks: (List<ProjectShares.LinkState>) -> Unit = {},
     private val request: suspend (String, String, JsonObject?) -> Pair<Int, JsonObject>,
 ) {
     private val projectId = project.get("id")?.asString.orEmpty()
@@ -103,7 +103,7 @@ internal class ProjectShareDialog(
     /** The Library's links by Project; null when the server does not list them (an older server) or cannot be reached. */
     private suspend fun links(): Map<String, ProjectShares.LinkState>? = try {
         val (code, answer) = request("GET", "/v1/project-links", null)
-        if (code in 200..299) ProjectShares.linkStates(answer).also(onLinks) else null
+        if (code in 200..299) ProjectShares.allLinks(answer).also(onLinks).let(ProjectShares::linkStates) else null
     } catch (error: CancellationException) { throw error } catch (error: Exception) { null }
 
     private fun setSharing(enabled: Boolean) {
@@ -114,7 +114,8 @@ internal class ProjectShareDialog(
     private fun render(listing: ProjectShares.Listing, link: ProjectShares.LinkState?) {
         people.removeAllViews()
         listing.sharedWithYouBy?.let { owner ->
-            say("$owner shared this project with you. Only $owner can share it with others.")
+            val others = listing.alsoSharedWith.takeIf { it.isNotEmpty() }?.let { "\n\nAlso shared with ${ProjectShares.names(it)}." }
+            say("$owner shared this project with you. Only $owner can share it with others." + others.orEmpty())
             setSharing(false)
             return
         }
@@ -126,6 +127,9 @@ internal class ProjectShareDialog(
         val header = ProjectShares.header(listing, endedNoteShown = endedNote != null)
         status.text = header.orEmpty()
         status.visibility = if (header == null) android.view.View.GONE else android.view.View.VISIBLE
+        // Shared or invited already: the field adds one more person (several people share one Project).
+        input.hint = if (listing.shares.isEmpty() && listing.invitations.isEmpty()) "Username or email address"
+            else "Add someone else: username or email address"
         listing.shares.forEach { share ->
             people.addView(row(share.username, "Stop sharing", { confirmStop(share) }))
         }

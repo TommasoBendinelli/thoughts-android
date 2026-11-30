@@ -21,7 +21,7 @@ class LibraryWebPagesTest {
 
     private fun page(path: String) = LibraryWebPage(path, path.substringAfterLast('/'), null, 1)
 
-    @Test fun aProjectListsThePagesOfItsFoldersByFolderThenName() {
+    @Test fun aProjectListsThePagesOfItsFoldersAlphabeticallyByTitle() {
         val pages = listOf(
             page("docs-notes-abc123/tex/support/html/b.html"),
             page("docs-notes-abc123/tex/support/html/a.html"),
@@ -29,9 +29,11 @@ class LibraryWebPagesTest {
             page("docs-other-def456/tex/support/html/c.html"),
             page("docs-notes-abc123/tex/support/html/nested/d.html"),
             page("docs-notes-abc123/tex/source/e.html"),
+            LibraryWebPage("docs-notes-abc123/tex/support/html/x.html", "Map of results", null, 1),
         )
-        assertEquals(listOf(".thoughts/projects/$id/default/tex/support/html/z.html",
-            "docs-notes-abc123/tex/support/html/a.html", "docs-notes-abc123/tex/support/html/b.html"),
+        // Across the Project's folders, by the titles the rows show, as on the desktop.
+        assertEquals(listOf("docs-notes-abc123/tex/support/html/a.html", "docs-notes-abc123/tex/support/html/b.html",
+            "docs-notes-abc123/tex/support/html/x.html", ".thoughts/projects/$id/default/tex/support/html/z.html"),
             libraryWebPagesOf(project, pages).map { it.path })
     }
 

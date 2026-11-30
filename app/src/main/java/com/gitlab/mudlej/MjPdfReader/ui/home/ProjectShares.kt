@@ -10,8 +10,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * What the Share… dialog of a Project shows and sends (thoughts-server protocol/project-links.md 14):
- * the server's answers read into plain values, and the request a typed name or address makes.
+ * What the Share… dialog of a Project shows and sends (thoughts-server protocol/project-links.md 14, 16):
+ * the server's answers read into plain values, and the request a typed name or address makes. A Project is
+ * shared with several people at once, one link per person.
  */
 internal object ProjectShares {
     data class Share(val linkId: String, val username: String)
@@ -25,6 +26,8 @@ internal object ProjectShares {
         val invitations: List<Invitation>,
         val spareLibraries: Int,
         val people: List<Person> = emptyList(),
+        /** For a Project shared with you: the other people its owner shares it with. */
+        val alsoSharedWith: List<String> = emptyList(),
     )
 
     /** A username shares at once; an email address makes an invitation (14.2). */
@@ -71,6 +74,9 @@ internal object ProjectShares {
             val person = value.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
             Person(person.text("username") ?: return@mapNotNull null, person.text("email"))
         }.orEmpty(),
+        alsoSharedWith = answer.getAsJsonArray("also_shared_with")?.mapNotNull { value ->
+            value.takeIf { it.isJsonPrimitive }?.asString?.takeIf(String::isNotBlank)
+        }.orEmpty(),
     )
 
     /** The invitation the owner sends themselves (the server sends nothing): to, subject, body and the link (14.2). */
@@ -86,9 +92,11 @@ internal object ProjectShares {
     fun refusal(status: Int, answer: JsonObject): String = when (answer.text("error_code")) {
         "project_link_unknown_member" -> "No Thoughts account has this username. To invite someone new, type their email address."
         "project_link_unknown_project" -> "The server does not have this project yet. Tap Sync, then share it."
-        // The server names who has it, and says that a project is shared with one other person for now.
+        // The server names who has it (the same person twice, or a project shared with you).
         "project_link_exists", "invitation_pending" -> answer.text("detail")
-            ?: "This project is already shared with someone, or it was shared with you; only its owner can share it."
+            ?: "This project is already shared with this person, or it was shared with you; only its owner can share it."
+        "project_link_limit" -> answer.text("detail")
+            ?: "This project is shared with as many people as it can be. Stop sharing it with someone first."
         "project_link_collision" -> "That person's Library already has a project or files with the same names, so it cannot get this one."
         "project_link_sandbox_off" -> "The server cannot share this project safely right now (its builds run without the sandbox)."
         "invalid_email" -> "Type a valid email address, e.g. name@example.org."
@@ -114,6 +122,8 @@ internal object ProjectShares {
         val endedAt: String?,
         val endReason: String?,
         val createdAt: String? = null,
+        /** The people of every live link of the Project, oldest first (one link per person); empty when none is live. */
+        val peers: List<String> = emptyList(),
     ) {
         val live: Boolean get() = status == "seeding" || status == "active"
         val ended: Boolean get() = status == "ended" || status == "frozen"
@@ -122,9 +132,9 @@ internal object ProjectShares {
     private fun instant(text: String?): Instant =
         text?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: Instant.EPOCH
 
-    /** One state per Project id: its newest live link, else the link that ended last. */
-    fun linkStates(answer: JsonObject): Map<String, LinkState> {
-        val links = answer.get("links")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { value ->
+    /** Every link of the answer, live or ended, in the server's order. */
+    fun allLinks(answer: JsonObject): List<LinkState> =
+        answer.get("links")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { value ->
             val link = value.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
             LinkState(
                 linkId = link.text("link_id") ?: return@mapNotNull null,
@@ -137,9 +147,25 @@ internal object ProjectShares {
                 createdAt = link.text("created_at"),
             ).takeIf { it.live || it.ended }
         }.orEmpty()
-        return links.groupBy { it.projectId }.mapValues { (_, own) ->
-            own.filter { it.live }.maxByOrNull { instant(it.createdAt) } ?: own.maxBy { instant(it.endedAt) }
+
+    /**
+     * One state per Project id: its newest live link, with the people of every live link in [LinkState.peers]
+     * (the owner shares it with several people), else the link that ended last.
+     */
+    fun linkStates(answer: JsonObject): Map<String, LinkState> = linkStates(allLinks(answer))
+
+    fun linkStates(links: List<LinkState>): Map<String, LinkState> =
+        links.groupBy { it.projectId }.mapValues { (_, own) ->
+            val live = own.filter { it.live }.sortedBy { instant(it.createdAt) }
+            val peers = live.map { it.peer }.filter(String::isNotBlank).distinct()
+            (live.lastOrNull() ?: own.maxBy { instant(it.endedAt) }).copy(peers = peers)
         }
+
+    /** "sam", "sam and alex", "sam, alex and kim". */
+    fun names(people: List<String>): String = when (people.size) {
+        0 -> ""
+        1 -> people[0]
+        else -> people.dropLast(1).joinToString(", ") + " and " + people.last()
     }
 
     /** A day as "24 Nov" (with the year when it is not this year's), or null without a readable time. */
@@ -155,7 +181,7 @@ internal object ProjectShares {
                      today: LocalDate = LocalDate.now(zone)): String? {
         val peer = state.peer
         val owner = state.role == "owner"
-        if (state.live) return if (owner) "Shared with $peer." else "$peer shared this project with you."
+        if (state.live) return if (owner) "Shared with ${names(state.peers.ifEmpty { listOf(peer) })}." else "$peer shared this project with you."
         if (!state.ended) return null
         val on = shortDate(state.endedAt, zone, locale, today)?.let { " on $it" }.orEmpty()
         return if (owner) {
@@ -193,7 +219,8 @@ internal object ProjectShares {
     /** The line above the people of the Share… dialog; null when only [endedNote] has something to say. */
     fun header(listing: Listing, endedNoteShown: Boolean): String? = when {
         listing.shares.isNotEmpty() -> "Shared with:"
-        listing.invitations.isNotEmpty() -> "Not shared yet. Invitation waiting:"
+        listing.invitations.size == 1 -> "Not shared yet. Invitation waiting:"
+        listing.invitations.isNotEmpty() -> "Not shared yet. ${listing.invitations.size} invitations waiting:"
         endedNoteShown -> null
         else -> "Only you have this project."
     }
@@ -210,6 +237,16 @@ internal object ProjectShares {
 
     /** What a notice of [state]'s ending is remembered by: the link and when it ended (a link shared again can end again). */
     fun noticeKey(state: LinkState): String = "${state.linkId}@${state.endedAt.orEmpty()}"
+
+    /**
+     * The links whose ending may be told about: each Project's shown state, and any other link (a Project shared with
+     * several people has one per person, and one may end while the others stay) that ended within the last week.
+     */
+    fun noticeCandidates(links: List<LinkState>, states: Map<String, LinkState>, now: Instant = Instant.now()): List<LinkState> {
+        val week = now.minusSeconds(7L * 24 * 3600)
+        val shown = states.values.map { it.linkId }.toSet()
+        return states.values.toList() + links.filter { it.linkId !in shown && it.ended && instant(it.endedAt).isAfter(week) }
+    }
 
     /**
      * The ended links to tell about once, oldest first: a member's copy that froze, and the owner's links the member

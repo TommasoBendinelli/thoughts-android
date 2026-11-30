@@ -11,7 +11,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 
-/** Share… of a Project (thoughts-server protocol/project-links.md 14). */
+/** Share… of a Project (thoughts-server protocol/project-links.md 14, 16). */
 class ProjectSharesTest {
     private fun json(text: String) = JsonParser.parseString(text).asJsonObject
 
@@ -164,5 +164,47 @@ class ProjectSharesTest {
         // Shared again and ended again: told again.
         assertEquals(listOf(frozen), ProjectShares.notices(listOf(frozen),
             setOf(ProjectShares.noticeKey(frozen.copy(endedAt = "2026-11-01T10:00:00Z")))))
+    }
+
+    @Test
+    fun aProjectIsSharedWithSeveralPeopleAtOnce() {
+        val answer = json("""{"schema_version":1,"links":[
+            {"link_id":"a","project_id":"p1","role":"owner","status":"active","peer_username":"alex",
+             "created_at":"2026-11-25T10:00:00Z","ended_at":null,"end_reason":null},
+            {"link_id":"k","project_id":"p1","role":"owner","status":"ended","peer_username":"kim",
+             "created_at":"2026-11-23T10:00:00Z","ended_at":"2026-11-28T10:00:00Z","end_reason":"leave"},
+            {"link_id":"s","project_id":"p1","role":"owner","status":"active","peer_username":"sam",
+             "created_at":"2026-11-24T10:00:00Z","ended_at":null,"end_reason":null}]}""")
+        assertEquals(3, ProjectShares.allLinks(answer).size)
+        val state = ProjectShares.linkStates(answer).getValue("p1")
+        // The newest live link, and everyone live, oldest first: the Library says all of them.
+        assertEquals("a", state.linkId)
+        assertEquals(listOf("sam", "alex"), state.peers)
+        assertEquals("Shared with sam and alex.", sentence(state))
+        assertEquals("Shared with sam, alex and kim.", sentence(state.copy(peers = listOf("sam", "alex", "kim"))))
+        // kim left while the others stay: told once, within a week of it.
+        val links = ProjectShares.allLinks(answer)
+        val now = java.time.Instant.parse("2026-11-29T10:00:00Z")
+        val candidates = ProjectShares.noticeCandidates(links, ProjectShares.linkStates(answer), now)
+        assertEquals(listOf("k"), ProjectShares.notices(candidates, emptySet()).map { it.linkId })
+        assertEquals(emptyList<String>(), ProjectShares.notices(
+            ProjectShares.noticeCandidates(links, ProjectShares.linkStates(answer), now.plusSeconds(30L * 24 * 3600)), emptySet()).map { it.linkId })
+        // The dialog: two people, two invitations; a member sees who else has it; the limit is said plainly.
+        val listing = ProjectShares.listing(json("""{"name":"Team","shared_with_you_by":null,
+            "shares":[{"link_id":"s","username":"sam"},{"link_id":"a","username":"alex"}],
+            "invitations":[{"invitation_id":"i1","email":"a@example.org"},{"invitation_id":"i2","email":"b@example.org"}],
+            "spare_libraries":1000,"people":[{"username":"kim","email":null}],"also_shared_with":[]}"""))
+        assertEquals(listOf("sam", "alex"), listing.shares.map { it.username })
+        assertEquals("Shared with:", ProjectShares.header(listing, endedNoteShown = false))
+        assertEquals("Not shared yet. 2 invitations waiting:",
+            ProjectShares.header(listing.copy(shares = emptyList()), endedNoteShown = false))
+        val member = ProjectShares.listing(json("""{"name":"Team","shared_with_you_by":"robin","shares":[],
+            "invitations":[],"spare_libraries":0,"people":[],"also_shared_with":["alex","kim"]}"""))
+        assertEquals(listOf("alex", "kim"), member.alsoSharedWith)
+        assertEquals("alex and kim", ProjectShares.names(member.alsoSharedWith))
+        assertEquals("This project is shared with as many people as it can be. Stop sharing it with someone first.",
+            ProjectShares.refusal(409, json("""{"error_code":"project_link_limit"}""")))
+        assertEquals("The Project is already shared with sam",
+            ProjectShares.refusal(409, json("""{"error_code":"project_link_exists","detail":"The Project is already shared with sam"}""")))
     }
 }

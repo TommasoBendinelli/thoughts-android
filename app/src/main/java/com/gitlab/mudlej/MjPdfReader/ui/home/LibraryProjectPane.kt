@@ -549,12 +549,12 @@ class LibraryProjectPane(
                             ?.let { ProjectExportDocument(it, doc.text("name").ifBlank { it }) }
                     }.orEmpty()) { chosen -> exportProject(project, chosen) }
                 })
-                // Sharing with another person (thoughts-server protocol/project-links.md 14); a project the
+                // Sharing with other people (thoughts-server protocol/project-links.md 14, 16); a project the
                 // server does not have yet is answered with "Tap Sync, then share it".
                 add("Share…" to {
                     val repository = com.gitlab.mudlej.MjPdfReader.data.sync.FedoraRepository(context)
-                    ProjectShareDialog(context, scope, project, onLinks = { states ->
-                        ProjectLinkCache.remember(states); showLinkStates(states)
+                    ProjectShareDialog(context, scope, project, onLinks = { links ->
+                        ProjectLinkCache.remember(links); showLinkStates(ProjectLinkCache.current())
                     }) { method, path, body -> repository.serverJson(method, path, body) }.show()
                 })
                 if (project.has("review_kind")) add(context.getString(R.string.library_project_card_kind,

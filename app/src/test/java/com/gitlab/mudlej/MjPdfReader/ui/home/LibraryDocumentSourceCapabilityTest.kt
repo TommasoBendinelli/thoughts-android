@@ -41,16 +41,23 @@ class LibraryDocumentSourceCapabilityTest {
         assertEquals(emptyList<String>(), libraryDocumentMissingSources(document, SourcePdfCapability.NOT_SOURCE_LINKED))
     }
 
-    // As on the desktop: documents built from sources first, then imported PDFs, each in the
-    // Project's order (the phone listed them mixed).
+    // As on the desktop: documents built from sources first, then imported PDFs, each group in
+    // alphabetical order (the phone listed them mixed, then in the Project's order).
     @Test fun documentsBuiltFromSourcesComeBeforeImportedPdfs() {
         val documents = listOf(
-            """{"id":"a.tex","name":"A","source_file":"tex/source/a.tex"}""",
+            """{"id":"d.md","name":"D","source_file":"markdown/source/d.md"}""",
             """{"id":"paper.pdf","name":"Paper","imported":true}""",
             """{"id":"b.md","name":"B","source_file":"markdown/source/b.md"}""",
             """{"id":"c","name":"C","source_file":"third_party/c.pdf"}""",
-            """{"id":"d.md","name":"D","source_file":"markdown/source/d.md"}""",
+            """{"id":"a.tex","name":"A","source_file":"tex/source/a.tex"}""",
         ).map { JsonParser.parseString(it).asJsonObject }
-        assertEquals(listOf("A", "B", "D", "Paper", "C"), libraryDocumentsInListOrder(documents).map { it.get("name").asString })
+        assertEquals(listOf("A", "B", "D", "C", "Paper"), libraryDocumentsInListOrder(documents).map { it.get("name").asString })
+    }
+
+    // Case does not count and numbers count as numbers, as in the desktop's Library.
+    @Test fun namesSortAsPeopleReadThem() {
+        val names = listOf("RL Notes", "page 10", "diffusion", "math500", "page 2", "Distributed Training", "backward derivation")
+        assertEquals(listOf("backward derivation", "diffusion", "Distributed Training", "math500", "page 2", "page 10", "RL Notes"),
+            names.sortedWith(libraryNameOrder()))
     }
 }

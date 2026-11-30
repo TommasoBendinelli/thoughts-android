@@ -26,13 +26,18 @@ internal object ProjectLinkCache {
     private const val INTERVAL_MS = 60_000L
     private val lock = Mutex()
     @Volatile private var states: Map<String, ProjectShares.LinkState> = emptyMap()
+    // Every link (one per person a Project is shared with): the notices read them.
+    @Volatile private var links: List<ProjectShares.LinkState> = emptyList()
     @Volatile private var askedAt: Long? = null
 
     fun current(): Map<String, ProjectShares.LinkState> = states
 
-    /** What the Share… dialog just read. */
-    fun remember(fresh: Map<String, ProjectShares.LinkState>) {
-        states = fresh
+    fun currentLinks(): List<ProjectShares.LinkState> = links
+
+    /** What the Share… dialog just read: every link of the Library. */
+    fun remember(fresh: List<ProjectShares.LinkState>) {
+        links = fresh
+        states = ProjectShares.linkStates(fresh)
         askedAt = SystemClock.elapsedRealtime()
     }
 
@@ -45,8 +50,8 @@ internal object ProjectLinkCache {
             val (code, answer) = withContext(Dispatchers.IO) {
                 FedoraRepository(context.applicationContext).serverJson("GET", "/v1/project-links")
             }
-            if (code in 200..299) states = ProjectShares.linkStates(answer)
-            else if (code == 404) states = emptyMap()
+            if (code in 200..299) ProjectShares.allLinks(answer).let { links = it; states = ProjectShares.linkStates(it) }
+            else if (code == 404) { links = emptyList(); states = emptyMap() }
         } catch (error: CancellationException) { throw error } catch (error: Exception) {
             // Offline, or Sync is not set up: nothing new to show.
         }
@@ -69,7 +74,8 @@ internal class ProjectLinkNotices(private val activity: AppCompatActivity) {
         busy = true
         activity.lifecycleScope.launch {
             val queue: List<Pair<ProjectShares.LinkState, String>> = try {
-                val pending = ProjectShares.notices(ProjectLinkCache.refresh(activity).values, shown())
+                val states = ProjectLinkCache.refresh(activity)
+                val pending = ProjectShares.notices(ProjectShares.noticeCandidates(ProjectLinkCache.currentLinks(), states), shown())
                 if (pending.isEmpty()) emptyList() else {
                     val names = withContext(Dispatchers.IO) {
                         runCatching {
@@ -96,8 +102,10 @@ internal class ProjectLinkNotices(private val activity: AppCompatActivity) {
         val sentence = ProjectShares.linkSentence(state)
         if (sentence == null || key in shown()) return showNext(queue.drop(1))
         preferences.edit().putStringSet(SHOWN, shown() + key).apply()
+        // Others may still share it: then the title says who left, not that the Project is no longer shared.
+        val othersStay = ProjectLinkCache.current()[state.projectId]?.let { it.live && it.linkId != state.linkId } == true
         MaterialAlertDialogBuilder(activity)
-            .setTitle("“$name” is no longer shared")
+            .setTitle(if (othersStay) "${state.peer} left “$name”" else "“$name” is no longer shared")
             .setMessage(sentence)
             .setPositiveButton(android.R.string.ok, null)
             .setOnDismissListener { showNext(queue.drop(1)) }
