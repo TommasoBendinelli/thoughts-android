@@ -1206,6 +1206,26 @@ class FedoraRepository(
             }
         }
 
+    /**
+     * Downloads [path] of the signed-in server into [target] with this device's token (app updates,
+     * thoughts-server protocol/app-updates.md), reporting bytes done and the total (-1 when unknown).
+     */
+    internal suspend fun serverDownload(path: String, target: File, progress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
+        val config = requireNotNull(secretStore.config()) { "Configure Sync to download from the server" }
+        val connection = connectionFactory(java.net.URI.create(config.baseUrl.trimEnd('/') + path).toURL())
+            as java.net.HttpURLConnection
+        try {
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 120_000
+            connection.setRequestProperty("Authorization", "Bearer ${config.token}")
+            val status = connection.responseCode
+            if (status !in 200..299) throw java.io.IOException("The server answered HTTP $status")
+            com.gitlab.mudlej.MjPdfReader.data.update.AppUpdateChecker.copy(connection.inputStream, target, connection.contentLengthLong, progress)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     suspend fun exportProjectPdf(
         project: JsonObject,
         documentIds: List<String>? = null,

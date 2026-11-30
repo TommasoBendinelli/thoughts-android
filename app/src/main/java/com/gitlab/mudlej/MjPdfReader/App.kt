@@ -124,6 +124,8 @@ class App : Application() {
                         cancelAllWorkByTag("autoBackupWork")
                     }
                     java.io.File(filesDir, "backup-safety").deleteRecursively()
+                    runCatching { com.gitlab.mudlej.MjPdfReader.data.update.AppUpdateWorker.schedule(this@App) }
+                        .onFailure { Log.w("ThoughtsAppUpdate", "Unable to schedule the daily update check", it) }
                     runCatching { com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotesWorker.schedule(this@App) }
                         .onFailure { Log.w("ThoughtsAgentNotes", "Unable to schedule the agent notes check", it) }
                     // Push for agent notes: register this phone's token again (idempotent), or remove it.

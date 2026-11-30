@@ -604,6 +604,7 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
         updateHomeFab()
         handleArtifactPromptIntent(intent)
         handleSyncTransferPromptIntent(intent)
+        handleCheckForUpdatesIntent(intent)
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -850,7 +851,15 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
         handleCitationMessage(intent)
         handleArtifactPromptIntent(intent)
         handleSyncTransferPromptIntent(intent)
+        handleCheckForUpdatesIntent(intent)
         reopenBackgroundedNote(intent)
+    }
+
+    /** The "Thoughts x is available" notification opens Check for updates. */
+    private fun handleCheckForUpdatesIntent(intent: Intent) {
+        if (!intent.getBooleanExtra(EXTRA_CHECK_FOR_UPDATES, false)) return
+        intent.removeExtra(EXTRA_CHECK_FOR_UPDATES)
+        com.gitlab.mudlej.MjPdfReader.ui.update.AppUpdateDialog(this).show()
     }
 
     /** Reopens a note whose editor the launcher icon cleared from this singleTask task. */
@@ -3076,6 +3085,8 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
     }
 
     companion object {
+        /** Opens Check for updates (the app-update notification, [com.gitlab.mudlej.MjPdfReader.data.update.AppUpdateWorker]). */
+        const val EXTRA_CHECK_FOR_UPDATES = "thoughts.check_for_updates"
         private const val GLOBAL_SEARCH_INDEX_DELAY_MS = 5_000L
         private const val TAG = "HomePerformance"
         private const val STARTUP_TAG = "ThoughtsStartup"

@@ -140,6 +140,14 @@ def legacyMjPdfAuthor = thoughtsBuildInput('thoughtsLegacyMjPdfAuthor', '')
 // Where study-mode captures (photos/ and videos/) arrive on the computer the agent runs on: the
 // default of the {mentra_folder} setting.
 def studyCaptureFolder = thoughtsBuildInput('thoughtsStudyCaptureFolder', '~/glasses')
+// Where Check for Updates finds the public releases (owner/name on GitHub), from
+// -PthoughtsUpdateRepository or local.properties; an empty value turns that check off (a server's own
+// update channel still works, thoughts-server protocol/app-updates.md).
+def updateRepository = project.hasProperty('thoughtsUpdateRepository')
+        ? project.property('thoughtsUpdateRepository').toString().trim()
+        : (localProperties.containsKey('thoughtsUpdateRepository')
+                ? localProperties.getProperty('thoughtsUpdateRepository').trim()
+                : 'TommasoBendinelli/thoughts-android')
 
 // Push for agent notes (Firebase Cloud Messaging) reads a google-services.json that is never in the
 // repository: -PthoughtsFirebaseConfig=<path>, by default ~/.config/thoughts/firebase/google-services.json.
@@ -198,6 +206,8 @@ android {
         // -PthoughtsRecallPredictorToken or ignored local.properties; without both the feature is off.
         buildConfigField "String", "RECALL_PREDICTOR_URL", buildConfigString(thoughtsBuildInput('thoughtsRecallPredictorUrl', ''))
         buildConfigField "String", "RECALL_PREDICTOR_TOKEN", buildConfigString(thoughtsBuildInput('thoughtsRecallPredictorToken', ''))
+        // Where Check for Updates finds the public releases (owner/name on GitHub): updateRepository above.
+        buildConfigField "String", "UPDATE_REPOSITORY", buildConfigString(updateRepository)
     }
 
     buildFeatures {

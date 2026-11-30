@@ -13,7 +13,7 @@ By **Tommaso Bendinelli**. Built on [MJ PDF](https://gitlab.com/mudlej_android/m
 
 ## Install
 
-Signed APKs are on the [Releases](https://github.com/TommasoBendinelli/thoughts-android/releases) page. Download `Thoughts-<version>.apk` on the phone and open it (Android 6.0 or newer; allow installs from your browser or file manager when Android asks). Apps such as [Obtainium](https://github.com/ImranR98/Obtainium) can keep it up to date from that page. These builds come without push for agent notes: they contain no Firebase or Google Play services code.
+Signed APKs are on the [Releases](https://github.com/TommasoBendinelli/thoughts-android/releases) page. Download `Thoughts-<version>.apk` on the phone and open it (Android 6.0 or newer; allow installs from your browser or file manager when Android asks). Once installed, Home › ⋮ › *Check for updates* offers newer releases from that page (and checks once a day); a server with its own update channel offers its builds instead. Apps such as [Obtainium](https://github.com/ImranR98/Obtainium) can keep it up to date too. These builds come without push for agent notes: they contain no Firebase or Google Play services code.
 
 Every release is signed with the same certificate. Check a download with `apksigner verify --print-certs Thoughts-<version>.apk`; the SHA-256 digest must be
 

@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Check for updates installs the app's own newer versions, after the person allows it once. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -114,6 +116,9 @@
             tools:node="merge" />
         <receiver
             android:name=".data.sync.ArtifactSyncActionReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".data.update.AppUpdateInstaller$ResultReceiver"
             android:exported="false" />
         <receiver
             android:name=".data.sync.SyncTransferActionReceiver"

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written for Thoughts. License is GPLv3. -->
+<resources>
+    <string name="app_update_check">Check for updates</string>
+    <string name="app_update_title">Thoughts updates</string>
+    <string name="app_update_checking">Checking for a newer version…</string>
+    <string name="app_update_up_to_date">Thoughts %1$s is the newest version.</string>
+    <string name="app_update_check_failed">The check did not finish: %1$s</string>
+    <string name="app_update_offer">Thoughts %1$s is available (you have %2$s), from %3$s.</string>
+    <string name="app_update_from_server">your server</string>
+    <string name="app_update_from_github">the GitHub releases</string>
+    <string name="app_update_install">Update</string>
+    <string name="app_update_later">Later</string>
+    <string name="app_update_close">Close</string>
+    <string name="app_update_allow">To install updates, Android needs your permission once: allow Thoughts under Install unknown apps, then tap Update again.</string>
+    <string name="app_update_open_settings">Open settings</string>
+    <string name="app_update_downloading">Downloading Thoughts %1$s…</string>
+    <string name="app_update_installing">Checked. Android installs it now; Thoughts restarts when it is done.</string>
+    <string name="app_update_failed">The update was not installed</string>
+    <string name="app_update_failed_detail">Android refused the update. Open Check for updates to try again.</string>
+    <string name="app_update_channel">App updates</string>
+    <string name="app_update_available">Thoughts %1$s is available</string>
+    <string name="app_update_available_detail">You have %1$s. Tap to update.</string>
+</resources>

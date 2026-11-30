@@ -50,6 +50,10 @@ class HomeMenuDialog(
             // After the menu has gone, so the picture shows the screen behind it.
             activity.window.decorView.post { com.gitlab.mudlej.MjPdfReader.ui.problemreport.ProblemReportDialog(activity).show() }
         }
+        binding.checkUpdatesRow.setOnClickListener {
+            dialog.dismiss()
+            com.gitlab.mudlej.MjPdfReader.ui.update.AppUpdateDialog(activity).show()
+        }
         binding.settingsRow.setOnClickListener {
             dialog.dismiss()
             activity.startActivity(Intent(activity, SettingsActivity::class.java))
