@@ -15,6 +15,13 @@ import kotlinx.coroutines.withContext
 import com.gitlab.mudlej.MjPdfReader.R
 import com.gitlab.mudlej.MjPdfReader.data.Preferences
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteServerCapabilities
+import android.util.Log
+import androidx.preference.PreferenceManager
+import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNote
+import com.gitlab.mudlej.MjPdfReader.data.glasses.GlassesCamera
+import com.gitlab.mudlej.MjPdfReader.data.glasses.GlassesCameraException
+import com.gitlab.mudlej.MjPdfReader.data.glasses.GlassesCameraProblem
+import java.io.IOException
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotes
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotesPush
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotesReceiving
@@ -43,7 +50,7 @@ internal object StudyModeControls {
      * The study-session prompt as edited in Settings > Agent notes and prompts, then the line that says
      * what the session may use (none for the default, everything, as before the choice).
      */
-    private fun studyModePrompt(pref: Preferences): String {
+    internal fun studyModePrompt(pref: Preferences): String {
         val prompt = AgentPromptTemplates.studyModePrompt(
             pref.getAgentPromptTemplate(AgentPromptTemplates.Kind.STUDY_MODE), pref.getMentraPhotoFolder())
         val sources = sessionSourcesLine(pref.getAgentNoteReplySources()) ?: return prompt
@@ -111,7 +118,7 @@ internal object StudyModeControls {
      * is remembered for the next session. A session keeps what it was started with. "Where" (when the server runs
      * sessions) chooses my computer (and the agent there) or the Thoughts server, remembered the same way.
      */
-    fun startStudySession(activity: AppCompatActivity, pref: Preferences) {
+    fun startStudySession(activity: AppCompatActivity, pref: Preferences, withNote: ((StudySessionStart.Start) -> Unit)? = null) {
         val view = DialogNewSessionBinding.inflate(activity.layoutInflater)
         val string: (Int, Array<out Any>) -> String = { id, args -> activity.getString(id, *args) }
         fun showSources() {
@@ -121,8 +128,7 @@ internal object StudyModeControls {
             view.newSessionSourcesRow.contentDescription = activity.getString(R.string.agent_note_sources_chip_description, title)
         }
         showSources()
-        fun agentName(agent: String) = activity.getString(
-            if (agent == StudySessionStart.CODEX) R.string.agent_notes_session_agent_codex else R.string.agent_notes_session_agent_claude)
+        fun agentName(agent: String) = StudySessionStart.agentName(activity, agent)
         fun showAgent() {
             val name = agentName(StudySessionStart.agent(activity))
             view.newSessionAgent.text = activity.getString(R.string.agent_notes_session_agent_chip, name)
@@ -131,7 +137,7 @@ internal object StudyModeControls {
         showAgent()
         view.newSessionAgent.setOnCloseIconClickListener { view.newSessionAgentRow.performClick() }
         view.newSessionAgentRow.setOnClickListener {
-            val agents = listOf(StudySessionStart.CLAUDE, StudySessionStart.CODEX)
+            val agents = StudySessionStart.AGENTS
             MaterialAlertDialogBuilder(activity)
                 .setTitle(R.string.agent_notes_session_agent_title)
                 .setSingleChoiceItems(agents.map(::agentName).toTypedArray<CharSequence>(), agents.indexOf(StudySessionStart.agent(activity))) { dialog, index ->
@@ -155,11 +161,10 @@ internal object StudyModeControls {
             view.newSessionWhere.text = activity.getString(R.string.agent_notes_session_where_chip, name)
             view.newSessionWhereRow.contentDescription = activity.getString(R.string.agent_notes_session_where_chip, name)
             view.newSessionAgentRow.visibility = if (onServer) View.GONE else View.VISIBLE
-            view.newSessionExplanation.setText(when {
-                !onServer -> R.string.agent_notes_start_session_explanation
-                serverConfigured == false -> R.string.agent_notes_start_session_server_no_key
-                else -> R.string.agent_notes_start_session_server_explanation
-            })
+            // No explanation, except what to do before a session on the server can start.
+            val noKey = onServer && serverConfigured == false
+            view.newSessionExplanation.visibility = if (noKey) View.VISIBLE else View.GONE
+            if (noKey) view.newSessionExplanation.setText(R.string.agent_notes_start_session_server_no_key)
         }
         showWhere()
         view.newSessionWhere.setOnCloseIconClickListener { view.newSessionWhereRow.performClick() }
@@ -220,13 +225,124 @@ internal object StudyModeControls {
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         }
-        MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.agent_notes_start_study_session)
+        // Hold Send on a note: the same choices, and the note on screen starts the session.
+        if (withNote != null) {
+            view.newSessionPicture.visibility = View.GONE
+            view.newSessionCopyPrompt.visibility = View.GONE
+        }
+        val dialog = MaterialAlertDialogBuilder(activity)
+            .setTitle(if (withNote != null) R.string.agent_note_send_new_session_title else R.string.agent_notes_start_study_session)
             .setView(view.root)
-            .setNeutralButton(R.string.agent_notes_copy_prompt) { _, _ -> copyPrompt(activity, pref) }
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.agent_notes_start_session) { _, _ -> start(activity, pref, serverOffered) }
+            .setPositiveButton(if (withNote != null) R.string.agent_note_send_new_session_start else R.string.agent_notes_start_session) { _, _ ->
+                if (withNote != null) startWithNote(activity, serverOffered, withNote) else start(activity, pref, serverOffered)
+            }
             .show()
+        // Glasses or phone (PictureSource): the label says which; holding the button changes it.
+        fun showPictureSource() = view.newSessionPicture.setText(when (PictureSource.get(activity)) {
+            PictureSource.PHONE -> R.string.agent_notes_start_from_phone_picture
+            PictureSource.GALLERY -> R.string.agent_notes_start_from_gallery_picture
+            else -> R.string.agent_notes_start_from_picture
+        })
+        showPictureSource()
+        view.newSessionPicture.setOnClickListener {
+            dialog.dismiss()
+            startFromPicture(activity, serverOffered)
+        }
+        view.newSessionPicture.setOnLongClickListener {
+            PictureSource.choose(activity) { showPictureSource() }
+            true
+        }
+        view.newSessionCopyPrompt.setOnClickListener {
+            dialog.dismiss()
+            copyPrompt(activity, pref)
+        }
+    }
+
+    /**
+     * Start with the note on screen (hold Send): [withNote] gets the session to start, as chosen in the dialog. A
+     * session on the server without the person's API key opens Settings › Server agent instead, as Start does.
+     */
+    private fun startWithNote(activity: AppCompatActivity, serverOffered: Boolean, withNote: (StudySessionStart.Start) -> Unit) {
+        activity.lifecycleScope.launch {
+            val where = StudySessionStart.where(activity)
+            val onServer = serverOffered && where == ServerAgent.WHERE_SERVER
+            val configured = if (onServer) ServerAgentRequests.configured(activity.applicationContext) else null
+            when (ServerAgent.startAction(where, serverOffered, configured)) {
+                ServerAgent.StartAction.ADD_KEY -> {
+                    Toast.makeText(activity, R.string.agent_notes_start_session_add_key, Toast.LENGTH_LONG).show()
+                    activity.startActivity(ServerAgentActivity.intent(activity))
+                }
+                ServerAgent.StartAction.SERVER ->
+                    withNote(StudySessionStart.Start(StudySessionStart.CLAUDE, ServerAgent.WHERE_SERVER))
+                ServerAgent.StartAction.COMPUTER ->
+                    withNote(StudySessionStart.Start(StudySessionStart.agent(activity), ServerAgent.WHERE_COMPUTER))
+            }
+        }
+    }
+
+    /**
+     * Start from a glasses picture: the glasses take a picture, which opens as an unsent page, the
+     * session's first note, to draw on and comment; its Send starts the session with it (StudySessionStart.pictureMessage).
+     * A session on the server without the person's API key opens Settings › Server agent instead, as Start does.
+     */
+    private fun startFromPicture(activity: AppCompatActivity, serverOffered: Boolean) {
+        val app = activity.applicationContext
+        activity.lifecycleScope.launch {
+            val chosen = StudySessionStart.where(activity)
+            val onServer = serverOffered && chosen == ServerAgent.WHERE_SERVER
+            val configured = if (onServer) ServerAgentRequests.configured(app) else null
+            val where = when (ServerAgent.startAction(chosen, serverOffered, configured)) {
+                ServerAgent.StartAction.ADD_KEY -> {
+                    Toast.makeText(activity, R.string.agent_notes_start_session_add_key, Toast.LENGTH_LONG).show()
+                    activity.startActivity(ServerAgentActivity.intent(activity))
+                    return@launch
+                }
+                ServerAgent.StartAction.SERVER -> ServerAgent.WHERE_SERVER
+                ServerAgent.StartAction.COMPUTER -> ServerAgent.WHERE_COMPUTER
+            }
+            val title = activity.getString(R.string.agent_notes_session_picture_title,
+                java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date()))
+            val source = PictureSource.get(activity)
+            if (source == PictureSource.PHONE || source == PictureSource.GALLERY) {
+                activity.startActivity(SessionPhotoActivity.intent(activity, title, StudySessionStart.agent(app), where,
+                    gallery = source == PictureSource.GALLERY))
+                return@launch
+            }
+            Toast.makeText(activity, R.string.agent_notes_taking_picture, Toast.LENGTH_SHORT).show()
+            val camera = GlassesCamera(
+                baseUrl = { Preferences(PreferenceManager.getDefaultSharedPreferences(app)).getGlassesCameraUrl() },
+                log = { Log.i(AgentNotes.TAG, it) },
+            )
+            val note = withContext(Dispatchers.IO) {
+                try {
+                    StudySessionStart.preparePicture(app, camera.takePhoto().bytes, title, StudySessionStart.agent(app), where)
+                } catch (error: GlassesCameraException) {
+                    Log.w(AgentNotes.TAG, "session picture failed: ${error.problem}")
+                    error.problem
+                } catch (error: IOException) {
+                    Log.w(AgentNotes.TAG, "session picture not read: ${error.javaClass.simpleName}")
+                    null
+                }
+            }
+            when (note) {
+                is AgentNote -> {
+                    Toast.makeText(activity, R.string.agent_notes_session_picture_ready, Toast.LENGTH_LONG).show()
+                    activity.startActivity(AgentNoteActivity.intent(activity, note.noteId))
+                }
+                is GlassesCameraProblem -> Toast.makeText(activity, sessionPictureProblemText(note), Toast.LENGTH_LONG).show()
+                else -> Toast.makeText(activity, R.string.agent_notes_session_picture_failed, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Why Start from a glasses picture has no picture. */
+    internal fun sessionPictureProblemText(problem: GlassesCameraProblem): Int = when (problem) {
+        GlassesCameraProblem.NOT_SET_UP -> R.string.agent_notes_session_picture_not_set_up
+        GlassesCameraProblem.NOT_CONNECTED -> R.string.agent_notes_session_picture_not_connected
+        GlassesCameraProblem.NOT_ALLOWED -> R.string.agent_notes_session_picture_not_allowed
+        GlassesCameraProblem.CAMERA_BUSY -> R.string.agent_notes_session_picture_busy
+        GlassesCameraProblem.NO_PHOTO -> R.string.agent_notes_session_picture_no_photo
     }
 
     /** The prompt on the clipboard, and what to do with it (the way before Start). */
@@ -247,7 +363,6 @@ internal object StudyModeControls {
      * shows a saved key; without one, Settings › Server agent opens instead and nothing is sent.
      */
     private fun start(activity: AppCompatActivity, pref: Preferences, serverOffered: Boolean) {
-        val prompt = studyModePrompt(pref)
         val title = activity.getString(R.string.agent_notes_start_session_page_title)
         activity.lifecycleScope.launch {
             val where = StudySessionStart.where(activity)
@@ -258,25 +373,16 @@ internal object StudyModeControls {
                     Toast.makeText(activity, R.string.agent_notes_start_session_add_key, Toast.LENGTH_LONG).show()
                     activity.startActivity(ServerAgentActivity.intent(activity))
                 }
-                ServerAgent.StartAction.SERVER -> {
-                    val sent = withContext(Dispatchers.IO) {
-                        StudySessionStart.send(activity, title, prompt, where = ServerAgent.WHERE_SERVER)
-                    }
-                    Toast.makeText(
-                        activity,
-                        if (sent) R.string.agent_notes_start_session_server_sent else R.string.agent_notes_start_session_server_failed,
-                        Toast.LENGTH_LONG,
-                    ).show()
-                }
-                ServerAgent.StartAction.COMPUTER -> {
+                // Nothing is sent yet: a blank page opens to write or draw on, and its Send starts the session.
+                ServerAgent.StartAction.SERVER, ServerAgent.StartAction.COMPUTER -> {
+                    val onServerNow = where == ServerAgent.WHERE_SERVER && serverOffered
                     val agent = StudySessionStart.agent(activity)
-                    val sent = withContext(Dispatchers.IO) { StudySessionStart.send(activity, title, prompt, agent) }
-                    if (!sent) copyAgentText(activity, prompt)
-                    Toast.makeText(
-                        activity,
-                        if (sent) R.string.agent_notes_start_session_sent else R.string.agent_notes_start_session_failed,
-                        Toast.LENGTH_LONG,
-                    ).show()
+                    val note = withContext(Dispatchers.IO) {
+                        StudySessionStart.prepareCard(activity.applicationContext, title, agent,
+                            if (onServerNow) ServerAgent.WHERE_SERVER else ServerAgent.WHERE_COMPUTER)
+                    }
+                    Toast.makeText(activity, R.string.agent_notes_session_card_ready, Toast.LENGTH_LONG).show()
+                    activity.startActivity(AgentNoteActivity.intent(activity, note.noteId))
                 }
             }
         }

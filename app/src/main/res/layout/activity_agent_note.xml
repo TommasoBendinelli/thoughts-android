@@ -7,8 +7,8 @@
     android:background="?android:attr/colorBackground"
     android:orientation="vertical">
 
-    <!-- The bar keeps one shape (the arrows used to disappear sometimes): Home, the
-         notes pager, then Back and Forward where the reader has them, and the menu. The note's title
+    <!-- The bar keeps one shape (the arrows used to disappear sometimes): Home, All notes,
+         the notes pager, then Back and Forward where the reader has them (no menu). The note's title
          is its tab's, as a document's is; its state has the line under the tabs. -->
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/agentNoteToolbar"
@@ -16,6 +16,40 @@
         android:layout_height="?attr/actionBarSize"
         app:contentInsetStartWithNavigation="0dp"
         app:titleTextAppearance="?attr/textAppearanceTitleMedium">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+        <!-- Back to the list of agent notes, right next to Home. Its dot says a new note
+             waits, and then it opens that note (the dot instead of a "New note" button). -->
+        <FrameLayout
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="4dp">
+
+            <ImageButton
+                android:id="@+id/agentNoteAllNotes"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/agent_notes"
+                android:src="@drawable/ic_agent_note_outline"
+                app:tint="?attr/colorOnSurface" />
+
+            <View
+                android:id="@+id/agentNoteAllNotesDot"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="2dp"
+                android:background="@drawable/agent_notes_dot"
+                android:importantForAccessibility="no"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <!-- All notes in the order they were sent: previous, where this one is, next; dimmed where
              it cannot go. -->
@@ -55,6 +89,7 @@
                 android:src="@drawable/ic_chevron_right"
                 app:tint="?attr/colorOnSurface" />
         </LinearLayout>
+        </LinearLayout>
     </com.google.android.material.appbar.MaterialToolbar>
 
     <!-- The reader's open-document tabs: this notes window is one of them, so the PDFs are one tap away. -->
@@ -90,14 +125,35 @@
         android:paddingVertical="6dp"
         android:visibility="gone">
 
-        <TextView
-            android:id="@+id/agentNoteTitleLine"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/agentNoteTitleLine"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
             android:textAppearance="?attr/textAppearanceTitleSmall"
             android:textColor="?attr/colorOnSurface" />
+
+        <!-- What this note answers: your reply (the previous note with your marks, your
+             words, your photo) or the page you sent; shown when there is one. -->
+        <ImageButton
+            android:id="@+id/agentNoteShowAnswered"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/agent_note_show_answered"
+            android:src="@drawable/ic_note_answers"
+            android:visibility="gone"
+            app:tint="?attr/colorOnSurfaceVariant" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/agentNoteStateLine"
@@ -271,88 +327,16 @@
                 app:ensureMinTouchTargetSize="false" />
         </FrameLayout>
 
+        <!-- The drawing tools, then Undo and Redo: one row for marking up the note. The
+             tool in use is filled; a note always opens with the hand (scroll), never a drawing tool. -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <!-- The comment for the agent is typed here, under the note, so scrolling, drawing and
-                 numbering stay possible while it is open. It grows to four lines, then scrolls. -->
-            <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/agentNoteCommentLayout"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="4dp"
-                android:layout_weight="1"
-                app:hintEnabled="false">
-
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/agentNoteCommentField"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="top|start"
-                    android:hint="@string/agent_note_comment_hint"
-                    android:importantForAutofill="no"
-                    android:inputType="textMultiLine|textCapSentences"
-                    android:maxLength="4000"
-                    android:maxLines="4"
-                    android:minLines="1"
-                    android:scrollbars="vertical"
-                    android:textAppearance="?attr/textAppearanceBodyMedium" />
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <ImageButton
-                android:id="@+id/agentNoteUndo"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/agent_note_undo"
-                android:src="@drawable/ic_undo"
-                app:tint="?attr/colorOnSurface" />
-
-            <ImageButton
-                android:id="@+id/agentNoteRedo"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/agent_note_redo"
-                android:src="@drawable/ic_redo"
-                app:tint="?attr/colorOnSurface" />
-
-            <!-- Send with picture: a photo from the glasses goes with the comment and drawing, so the
-                 agent that sent the note gets the words and the picture together. -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/agentNoteSendWithPicture"
-                style="@style/Widget.Material3.Button.Icon"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="4dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:paddingStart="0dp"
-                android:paddingEnd="0dp"
-                android:backgroundTint="@color/agent_note_send_background"
-                android:contentDescription="@string/agent_note_send_with_picture"
-                android:tooltipText="@string/agent_note_send_with_picture"
-                android:visibility="gone"
-                app:backgroundTint="@color/agent_note_send_background"
-                app:icon="@drawable/ic_photo_camera"
-                app:iconGravity="textStart"
-                app:iconPadding="0dp"
-                app:iconSize="22dp"
-                app:iconTint="@android:color/white"
-                app:strokeWidth="0dp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp">
 
             <com.google.android.material.button.MaterialButtonToggleGroup
                 android:id="@+id/agentNoteToolGroup"
@@ -365,66 +349,106 @@
                     android:id="@+id/agentNoteScroll"
                     style="@style/Widget.Material3.Button.OutlinedButton.Icon"
                     android:layout_width="48dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="44dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:paddingStart="0dp"
                     android:paddingEnd="0dp"
                     android:contentDescription="@string/agent_note_scroll"
+                    android:tooltipText="@string/agent_note_scroll"
+                    android:backgroundTint="@color/agent_note_tool_background"
+                    app:backgroundTint="@color/agent_note_tool_background"
                     app:icon="@drawable/ic_pan_tool"
                     app:iconGravity="textStart"
-                    app:iconPadding="0dp" />
+                    app:iconPadding="0dp"
+                    app:iconSize="22dp"
+                    app:iconTint="@color/agent_note_tool_icon"
+                    app:strokeColor="?attr/colorOutlineVariant" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/agentNotePen"
                     style="@style/Widget.Material3.Button.OutlinedButton.Icon"
                     android:layout_width="48dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="44dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:paddingStart="0dp"
                     android:paddingEnd="0dp"
                     android:contentDescription="@string/agent_note_pen"
+                    android:tooltipText="@string/agent_note_pen"
+                    android:backgroundTint="@color/agent_note_tool_background"
+                    app:backgroundTint="@color/agent_note_tool_background"
                     app:icon="@drawable/ic_edit"
                     app:iconGravity="textStart"
-                    app:iconPadding="0dp" />
+                    app:iconPadding="0dp"
+                    app:iconSize="22dp"
+                    app:iconTint="@color/agent_note_tool_icon"
+                    app:strokeColor="?attr/colorOutlineVariant" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/agentNoteHighlighter"
                     style="@style/Widget.Material3.Button.OutlinedButton.Icon"
                     android:layout_width="48dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="44dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:paddingStart="0dp"
                     android:paddingEnd="0dp"
                     android:contentDescription="@string/agent_note_highlighter"
+                    android:tooltipText="@string/agent_note_highlighter"
+                    android:backgroundTint="@color/agent_note_tool_background"
+                    app:backgroundTint="@color/agent_note_tool_background"
                     app:icon="@drawable/ic_highlight"
                     app:iconGravity="textStart"
-                    app:iconPadding="0dp" />
+                    app:iconPadding="0dp"
+                    app:iconSize="22dp"
+                    app:iconTint="@color/agent_note_tool_icon"
+                    app:strokeColor="?attr/colorOutlineVariant" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/agentNoteEraser"
                     style="@style/Widget.Material3.Button.OutlinedButton.Icon"
                     android:layout_width="48dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="44dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:paddingStart="0dp"
                     android:paddingEnd="0dp"
                     android:contentDescription="@string/agent_note_eraser"
+                    android:tooltipText="@string/agent_note_eraser"
+                    android:backgroundTint="@color/agent_note_tool_background"
+                    app:backgroundTint="@color/agent_note_tool_background"
                     app:icon="@drawable/ic_eraser"
                     app:iconGravity="textStart"
-                    app:iconPadding="0dp" />
+                    app:iconPadding="0dp"
+                    app:iconSize="22dp"
+                    app:iconTint="@color/agent_note_tool_icon"
+                    app:strokeColor="?attr/colorOutlineVariant" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/agentNoteNumber"
                     style="@style/Widget.Material3.Button.OutlinedButton.Icon"
                     android:layout_width="48dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="44dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:paddingStart="0dp"
                     android:paddingEnd="0dp"
                     android:contentDescription="@string/agent_note_number"
+                    android:tooltipText="@string/agent_note_number"
+                    android:backgroundTint="@color/agent_note_tool_background"
+                    app:backgroundTint="@color/agent_note_tool_background"
                     app:icon="@drawable/ic_numbered_marker"
                     app:iconGravity="textStart"
-                    app:iconPadding="0dp" />
+                    app:iconPadding="0dp"
+                    app:iconSize="22dp"
+                    app:iconTint="@color/agent_note_tool_icon"
+                    app:strokeColor="?attr/colorOutlineVariant" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
 
             <Space
@@ -432,28 +456,133 @@
                 android:layout_height="0dp"
                 android:layout_weight="1" />
 
+            <ImageButton
+                android:id="@+id/agentNoteUndo"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/agent_note_undo"
+                android:tooltipText="@string/agent_note_undo"
+                android:src="@drawable/ic_undo"
+                app:tint="?attr/colorOnSurfaceVariant" />
+
+            <ImageButton
+                android:id="@+id/agentNoteRedo"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/agent_note_redo"
+                android:tooltipText="@string/agent_note_redo"
+                android:src="@drawable/ic_redo"
+                app:tint="?attr/colorOnSurfaceVariant" />
+        </LinearLayout>
+
+        <!-- The message box, as in a chat app: the pictures added
+             with + over the comment (the note first; a tap shows one in the area above to draw on, x takes it
+             away), the comment, + and Send. Send sends the note, the comment and the pictures; holding Send starts
+             a new session with them. As in Claude's app, the box is one line, + · comment ·
+             Send, until the comment is tapped: then the comment takes the whole width, two lines growing to five
+             (then it scrolls), with + and Send under it. Hiding the keyboard folds it back to one line
+             (AgentNoteActivity.foldComposer). -->
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:id="@+id/agentNoteComposer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="4dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/agent_note_composer_background"
+            android:paddingHorizontal="6dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+
+            <HorizontalScrollView
+                android:id="@+id/agentNoteAttachmentsScroll"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="2dp"
+                android:fillViewport="false"
+                android:scrollbars="none"
+                android:visibility="gone"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent">
+
+                <LinearLayout
+                    android:id="@+id/agentNoteAttachments"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+
+            <!-- + adds a picture: from the glasses, the phone's camera or the gallery. -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/agentNoteAdd"
+                style="@style/Widget.Material3.Button.IconButton.Outlined"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:contentDescription="@string/agent_note_add_picture"
+                android:tooltipText="@string/agent_note_add_picture"
+                app:cornerRadius="20dp"
+                app:icon="@drawable/ic_add"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="24dp"
+                app:layout_constraintBottom_toBottomOf="@id/agentNoteCommentField"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="@id/agentNoteCommentField" />
+
+            <EditText
+                android:id="@+id/agentNoteCommentField"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:background="@null"
+                android:fadeScrollbars="false"
+                android:gravity="center_vertical|start"
+                android:hint="@string/agent_note_comment_hint"
+                android:importantForAutofill="no"
+                android:inputType="textMultiLine|textCapSentences"
+                android:maxLength="4000"
+                android:maxLines="1"
+                android:minLines="1"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="6dp"
+                android:scrollbars="vertical"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                app:layout_constraintEnd_toStartOf="@id/agentNoteSend"
+                app:layout_constraintStart_toEndOf="@id/agentNoteAdd"
+                app:layout_constraintTop_toBottomOf="@id/agentNoteAttachmentsScroll" />
+
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/agentNoteSend"
                 style="@style/Widget.Material3.Button.Icon"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:layout_marginStart="8dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
-                android:minWidth="96dp"
-                android:paddingStart="16dp"
-                android:paddingEnd="20dp"
+                android:minWidth="0dp"
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:contentDescription="@string/agent_note_send"
+                android:tooltipText="@string/agent_note_send"
                 android:backgroundTint="@color/agent_note_send_background"
-                android:text="@string/agent_note_send"
-                android:textColor="@android:color/white"
-                android:textSize="16sp"
-                android:textStyle="bold"
                 app:backgroundTint="@color/agent_note_send_background"
+                app:cornerRadius="20dp"
                 app:icon="@drawable/ic_send"
-                app:iconPadding="8dp"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
                 app:iconSize="20dp"
                 app:iconTint="@android:color/white"
+                app:layout_constraintBottom_toBottomOf="@id/agentNoteCommentField"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintTop_toTopOf="@id/agentNoteCommentField"
                 app:strokeWidth="0dp" />
-        </LinearLayout>
+        </androidx.constraintlayout.widget.ConstraintLayout>
     </LinearLayout>
 </LinearLayout>

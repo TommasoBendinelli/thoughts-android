@@ -236,6 +236,15 @@
         <item name="android:minHeight">48dp</item>
     </style>
 
+    <!-- A quiet text action inside a dialog (New session's Copy the prompt instead): no border, no fill. -->
+    <style name="DialogTextLinkButton" parent="Widget.Material3.Button.TextButton">
+        <item name="backgroundTint">@android:color/transparent</item>
+        <item name="android:backgroundTint">@android:color/transparent</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+        <item name="strokeWidth">0dp</item>
+        <item name="android:paddingStart">0dp</item>
+    </style>
+
     <style name="SourceConflictTextButton" parent="Widget.Material3.Button.TextButton">
         <item name="backgroundTint">@android:color/transparent</item>
         <item name="android:backgroundTint">@android:color/transparent</item>

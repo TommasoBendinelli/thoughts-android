@@ -3,6 +3,7 @@
 <resources>
     <!-- Review cards inside HTML attachment pages (thoughts-html-attachment-cards-SPEC.md). -->
     <string name="html_attachment_open_in_browser" translatable="false">Open in browser</string>
+    <string name="html_attachment_reload" translatable="false">Reload page</string>
     <string name="html_attachment_new_review_card" translatable="false">New review card</string>
     <string name="html_attachment_not_downloaded" translatable="false">HTML attachment not downloaded for this PDF. Sync this document and try again.</string>
     <string name="html_attachment_card_saved" translatable="false">Review card created in this page.</string>

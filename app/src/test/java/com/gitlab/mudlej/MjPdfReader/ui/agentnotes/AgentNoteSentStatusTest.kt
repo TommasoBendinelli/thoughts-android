@@ -45,6 +45,7 @@ class AgentNoteSentStatusTest {
         R.string.agent_note_sent_plain to "Sent ✓",
         R.string.agent_note_queued to "Queued",
         R.string.agent_note_sent_will_be_woken to "Sent ✓ · %1\$s will be woken",
+        R.string.agent_note_sent_new_session to "Sent ✓ · a new session will start",
         R.string.agent_note_wake_fallback to "The study session",
     )
     private val string: (Int, Array<out Any>) -> String = { id, args -> String.format(strings.getValue(id), *args) }
@@ -101,6 +102,9 @@ class AgentNoteSentStatusTest {
             woken.copy(state = AgentNoteWake.WAKER_OFFLINE, fallbackAt = "2026-11-15T02:14:00Z")))
         assertEquals("Sent ✓ · The study session will be woken", agentNoteSentText(true, AgentNoteListening.LISTENING, replyAgent, string,
             AgentNoteWake(AgentNoteWake.WILL_BE_WOKEN, AgentNoteCoverer.RESPONDER, "example-server", "The study session")))
+        // No study session can be woken: a new one starts for it, never "The study session will be woken".
+        assertEquals("Sent ✓ · a new session will start", agentNoteSentText(true, AgentNoteListening.LISTENING, replyAgent, string,
+            AgentNoteWake(AgentNoteWake.WILL_BE_WOKEN, AgentNoteCoverer.RESPONDER, "example-server", newSession = true)))
         // The note's own agent listens: it is named as before.
         assertEquals("Sent ✓ · answered by the agent that sent it",
             agentNoteSentText(true, AgentNoteListening.LISTENING, AgentNoteCoverer(AgentNoteCoverer.SENDER), string, woken))
@@ -111,7 +115,7 @@ class AgentNoteSentStatusTest {
             "wake":{"state":"will_be_woken","role":"sender","device_id":"example-mac","machine":"mac",
             "conversation_id":"0190a000-0000-7000-8000-00000000000a","title":"Chapter draft","session_state":"closed",
             "owner_id":null,"label":null,"waker_live":true,"fallback_at":null}}}""").asJsonObject)
-        assertEquals(woken, reply.wake)
+        assertEquals(woken.copy(conversationId = "0190a000-0000-7000-8000-00000000000a"), reply.wake)
         assertEquals("Sent ✓ · Chapter draft will be woken", agentNoteSentText(true, reply.listening, reply.coverer, string, reply.wake))
         assertNull(AgentNoteReply.fromJson(JsonParser.parseString(
             """{"reply_id":"r-2","note_id":"n-2","listening":{"state":"not_listening","listeners":[]}}""").asJsonObject).wake)

@@ -1401,6 +1401,9 @@
     <string name="font_embedded">embedded</string>
     <string name="font_not_embedded">not embedded</string>
     <string name="reload_pdf">Reload PDF</string>
+    <!-- A newer version of the PDF on screen arrived with a Sync (as on the Mac). -->
+    <string name="reader_newer_version_ready" translatable="false">A newer version of this document is ready</string>
+    <string name="reader_newer_version_reload" translatable="false">Reload new version</string>
     <string name="source_comment_identity_verifying">Checking this PDF’s published source identity before enabling comments.</string>
     <string name="source_comment_index_unavailable">Source-linked comments are unavailable until the server’s publication index is downloaded.</string>
     <string name="source_comment_publication_unverified">This source-linked PDF has no verified publication record. Build it on the server, sync, then reload.</string>
@@ -1844,6 +1847,17 @@
     <string name="close_document_tabs_right">Close tabs to the right</string>
     <string name="copy_document_tab_name">Copy document name</string>
     <string name="copy_document_for_agent">Copy for agent</string>
+    <!-- Holding the selection's copy button: the selected text alone, without what an agent needs. -->
+    <string name="copy_text_only">Copy text only</string>
+    <!-- Send to agent in a tab's menu, as the Mac's Send to Agent. -->
+    <string name="send_document_to_agent" translatable="false">Send to agent</string>
+    <!-- A page from the reader in Agent notes: who gets it (one screen for every note). -->
+    <string name="agent_note_page_any_agent" translatable="false">any agent</string>
+    <string name="agent_note_page_any_agent_choice" translatable="false">Any agent (the one working on this document, else Agent Study)</string>
+    <string name="send_document_to_agent_offline" translatable="false">Could not reach the server for the agent sessions</string>
+    <string name="send_document_to_agent_none" translatable="false">No agent session to send to: start one with New session</string>
+    <string name="send_document_to_agent_sent" translatable="false">Sent to %1$s</string>
+    <string name="send_document_to_agent_failed" translatable="false">Not sent to %1$s</string>
     <string name="agent_prompt_study_mode">Study session prompt</string>
     <string name="settings_agent_prompts">Agent notes and prompts</string>
     <string name="settings_agent_prompts_summary">Whether this phone receives agent notes and push; what review cards and study sessions copy to paste into Claude or Codex</string>
@@ -1988,11 +2002,15 @@
     <string name="agent_notes_session_agent_title" translatable="false">Which agent starts the session</string>
     <string name="agent_notes_session_agent_claude" translatable="false">Claude Code</string>
     <string name="agent_notes_session_agent_codex" translatable="false">Codex</string>
+    <string name="agent_notes_session_agent_antigravity" translatable="false">Antigravity</string>
     <string name="agent_notes_start_session" translatable="false">Start</string>
     <string name="agent_notes_copy_prompt" translatable="false">Copy prompt</string>
     <string name="agent_notes_start_session_sent" translatable="false">Starting a study session on your computer. A note tells you when it runs.</string>
     <string name="agent_notes_start_session_failed" translatable="false">Could not reach the server, so nothing was started. The prompt is on the clipboard: paste it into a new Claude session.</string>
-    <string name="agent_notes_start_session_page_title" translatable="false">Start a study session</string>
+    <string name="agent_notes_start_session_page_title" translatable="false">New agent note session</string>
+    <string name="agent_notes_session_card_ready" translatable="false">Write or draw on it if you like; Send starts the session.</string>
+    <string name="agent_note_page_new_session" translatable="false">a new %1$s session</string>
+    <string name="agent_note_page_new_server_session" translatable="false">a new session on the server</string>
     <!-- Sessions on the Thoughts server (thoughts-server protocol/server-agents.md, capability server_agents_v1). -->
     <string name="agent_notes_session_where_chip" translatable="false">Where: %1$s</string>
     <string name="agent_notes_session_where_title" translatable="false">Where the session runs</string>
@@ -2030,7 +2048,7 @@
     <string name="server_agent_saving" translatable="false">Saving…</string>
     <string name="server_agent_saved" translatable="false">Saved</string>
     <string name="server_agent_spending_label" translatable="false">Spending</string>
-    <string name="server_agent_no_sessions" translatable="false">No sessions yet. Start one from Agent notes: Start a new study session, then Where: On the server.</string>
+    <string name="server_agent_no_sessions" translatable="false">No sessions yet. Start one from Agent notes: New session, then Where: On the server.</string>
     <string name="server_agent_sessions_failed" translatable="false">The latest sessions could not be loaded.</string>
     <string name="server_agent_loading" translatable="false">Loading…</string>
     <string name="server_agent_retry" translatable="false">Try again</string>
@@ -2038,7 +2056,40 @@
     <string name="agent_notes_study_mode_open_notification_settings" translatable="false">Notification settings</string>
     <!-- Push for agent notes (server capability push_fcm_v1). -->
     <string name="agent_notes_study_session" translatable="false">Study session</string>
-    <string name="agent_notes_start_study_session" translatable="false">Start a new study session</string>
+    <string name="agent_notes_start_study_session" translatable="false">Start a new agent note session</string>
+    <string name="agent_notes_start_from_picture" translatable="false">Take a glasses picture</string>
+    <string name="agent_notes_start_from_phone_picture" translatable="false">Take a phone picture</string>
+    <string name="agent_note_picture_source_title" translatable="false">Take pictures with</string>
+    <string name="agent_note_picture_source_glasses" translatable="false">Glasses</string>
+    <string name="agent_note_picture_source_phone" translatable="false">Phone camera</string>
+    <string name="agent_note_picture_source_gallery" translatable="false">Gallery</string>
+    <string name="agent_notes_start_from_gallery_picture" translatable="false">Choose a gallery picture</string>
+    <string name="agent_note_phone_picture_failed" translatable="false">The picture could not be read, so nothing was sent</string>
+    <string name="agent_note_add_picture" translatable="false">Add a picture</string>
+    <string name="agent_note_send_options" translatable="false">More ways to send</string>
+    <string name="agent_note_send_with_glasses_picture" translatable="false">Send with a glasses picture</string>
+    <string name="agent_note_send_with_phone_picture" translatable="false">Send with a phone photo</string>
+    <string name="agent_note_send_with_gallery_picture" translatable="false">Send with a gallery picture</string>
+    <string name="agent_note_send_to_new_session" translatable="false">Send to a new session…</string>
+    <string name="agent_note_add_glasses_picture" translatable="false">Glasses picture</string>
+    <string name="agent_note_picture_not_added" translatable="false">The picture could not be read</string>
+    <string name="agent_note_pictures_full" translatable="false">At most %1$d pictures go with a message</string>
+    <string name="agent_note_picture_try_again" translatable="false">Try again</string>
+    <string name="agent_note_attachment_note" translatable="false">Note</string>
+    <string name="agent_note_attachment_picture" translatable="false">Picture %1$d</string>
+    <string name="agent_note_attachment_remove" translatable="false">Remove picture %1$d</string>
+    <string name="agent_note_show_answered" translatable="false">What this note answers</string>
+    <string name="agent_note_answered_nothing" translatable="false">No reply or page of yours found before this note</string>
+    <string name="agent_notes_copy_prompt_instead" translatable="false">Copy the prompt instead</string>
+    <string name="agent_notes_taking_picture" translatable="false">Taking a picture with your glasses…</string>
+    <string name="agent_notes_session_picture_title" translatable="false">Glasses picture · %1$s</string>
+    <string name="agent_notes_session_picture_ready" translatable="false">Draw on it and add a comment if you like; Send starts the session.</string>
+    <string name="agent_notes_session_picture_not_set_up" translatable="false">No picture: set the glasses camera address in Settings first</string>
+    <string name="agent_notes_session_picture_not_connected" translatable="false">No picture: glasses not connected</string>
+    <string name="agent_notes_session_picture_not_allowed" translatable="false">No picture: the glasses do not let this phone in (gallery allowlist)</string>
+    <string name="agent_notes_session_picture_busy" translatable="false">No picture: the glasses camera is busy</string>
+    <string name="agent_notes_session_picture_no_photo" translatable="false">No picture came from the glasses</string>
+    <string name="agent_notes_session_picture_failed" translatable="false">The glasses picture could not be read</string>
     <string name="agent_notes_new_session" translatable="false">New session</string>
     <string name="agent_notes_push_arrives" translatable="false">Notes arrive instantly</string>
     <string name="agent_notes_page_tools" translatable="false">Agent tools under the page</string>
@@ -2091,8 +2142,11 @@
     <!-- Who answers a reply while a note is listening (server agent_note_owners_v1: listeners name their role). -->
     <string name="agent_note_sent_answered_by" translatable="false">Sent ✓ · answered by %1$s</string>
     <string name="agent_note_sent_will_be_woken" translatable="false">Sent ✓ · %1$s will be woken</string>
+    <string name="agent_note_sent_new_session" translatable="false">Sent ✓ · a new session will start</string>
     <string name="agent_note_answered_by" translatable="false">Answered by: %1$s</string>
     <string name="agent_note_answered_by_nobody" translatable="false">nobody is listening</string>
+    <string name="agent_note_answerer_nobody" translatable="false">No agent is listening</string>
+    <string name="agent_note_answerer_with_agent" translatable="false">%1$s (%2$s)</string>
     <string name="agent_note_answered_by_chip_description" translatable="false">%1$s. Choose who answers your reply</string>
     <string name="agent_notes_session_sources_hint" translatable="false">What the new session may use. It keeps this until it ends; start another session to change it.</string>
     <string name="agent_notes_session_sources_linked" translatable="false">Studied document only</string>
@@ -2127,6 +2181,7 @@
     <string name="agent_note_wake_fallback" translatable="false">The study session</string>
     <string name="agent_note_wake_woken" translatable="false">%1$s will be woken on %2$s</string>
     <string name="agent_note_wake_fallback_woken" translatable="false">%1$s will be woken</string>
+    <string name="agent_note_wake_new_session" translatable="false">No study session is running · a new session will start</string>
     <string name="agent_note_wake_busy" translatable="false">%1$s answers when it finishes its current task</string>
     <string name="agent_note_wake_offline" translatable="false">%1$s is offline; the study session answers at %2$s if it is still offline</string>
     <string name="agent_note_wake_offline_later" translatable="false">%1$s is offline; the study session answers later if it is still offline</string>
@@ -2136,7 +2191,6 @@
     <string name="agent_note_message_collapse" translatable="false">Show one line of the message</string>
     <string name="agent_note_message_collapsed" translatable="false">One line shown</string>
     <string name="agent_note_message_expanded" translatable="false">Whole message shown</string>
-    <string name="agent_note_send_with_picture" translatable="false">Send with picture</string>
     <string name="agent_note_taking_picture" translatable="false">Taking a picture with the glasses…</string>
     <string name="agent_note_sent_with_picture" translatable="false">Sent to the agent with the glasses\' picture</string>
     <string name="agent_note_queued_with_picture" translatable="false">Saved with the glasses\' picture; will send when online</string>
@@ -2144,7 +2198,6 @@
     <string name="agent_note_show_picture" translatable="false">Show</string>
     <string name="agent_note_sent_picture_title" translatable="false">Picture sent with the reply</string>
     <string name="agent_note_sending" translatable="false">Sending…</string>
-    <string name="agent_note_send_without_picture" translatable="false">Send without</string>
     <string name="agent_note_picture_not_set_up" translatable="false">Not sent: set the glasses camera address in Settings first</string>
     <string name="agent_note_picture_not_connected" translatable="false">Not sent: glasses not connected</string>
     <string name="agent_note_picture_not_allowed" translatable="false">Not sent: the glasses do not let this phone in (gallery allowlist)</string>
@@ -2161,6 +2214,9 @@
     <string name="agent_note_previous" translatable="false">Previous note</string>
     <string name="agent_note_next" translatable="false">Next note</string>
     <string name="agent_note_new" translatable="false">New note</string>
+    <string name="agent_note_send_new_session_title" translatable="false">Send to a new session</string>
+    <string name="agent_note_send_new_session_start" translatable="false">Start with this note</string>
+    <string name="agent_note_new_session_sent" translatable="false">Sent. %1$s starts with this note and answers with a note.</string>
     <string name="agent_notes_new" translatable="false">%1$d new notes</string>
     <string name="agent_note_open" translatable="false">Open</string>
     <string name="agent_note_position" translatable="false">%1$d / %2$d</string>
@@ -2206,7 +2262,10 @@
     <string name="reading_overlay_request_first_pass" translatable="false">Quick first pass</string>
     <string name="reading_overlay_request_first_pass_hint" translatable="false">Only the few passages that give the gist, for about ten minutes</string>
     <string name="reading_overlay_request_question" translatable="false">To answer a question</string>
-    <string name="reading_overlay_request_question_hint" translatable="false">The passages that answer a question you write into the request</string>
+    <string name="reading_overlay_request_question_hint" translatable="false">The passages that answer the question you write below</string>
+    <!-- The box under the request kind: what the user wants of this overlay, in their words (it goes into the request). -->
+    <string name="reading_overlay_request_question_placeholder" translatable="false">Your question</string>
+    <string name="reading_overlay_request_requirement_placeholder" translatable="false">Anything specific? E.g. only what I need to follow the proofs (optional)</string>
     <string name="reading_overlays_not_here_yet" translatable="false">The overlay of this link is not on this phone yet. It shows here once Sync brings it.</string>
     <string name="reading_overlays_not_in_version" translatable="false">Not in this version</string>
     <string name="reading_overlays_not_in_version_hint" translatable="false">This passage was not found in the PDF on screen: it changed since the agent marked it.</string>
@@ -2235,4 +2294,26 @@
     <string name="reading_overlay_kind_note" translatable="false">Note</string>
     <string name="reading_overlay_quote" translatable="false">“%1$s”</string>
     <string name="reading_overlay_link_document_missing" translatable="false">The document of this overlay is not on this phone yet. Sync, then open the link again.</string>
+    <!-- A project card's progress since its last answer and its diary, at the top of the tag sheet once its
+         answer is shown; worded as on the desktop. -->
+    <string name="review_progress_title" translatable="false">Progress</string>
+    <string name="review_progress_first" translatable="false">The first review of this project: its diary starts with this answer.</string>
+    <string name="review_progress_since_today" translatable="false">Since earlier today</string>
+    <string name="review_progress_since_yesterday" translatable="false">Since yesterday (%1$s)</string>
+    <string name="review_progress_since_days" translatable="false">Since %2$s (%1$d days ago)</string>
+    <string name="review_progress_line" translatable="false">%1$s: %2$s.</string>
+    <string name="review_progress_line_unchanged" translatable="false">%1$s.</string>
+    <string name="review_progress_number_changed" translatable="false">%1$s %2$s → %3$s (%4$s)</string>
+    <string name="review_progress_number_same" translatable="false">%1$s %2$s (no change)</string>
+    <string name="review_progress_number_first" translatable="false">%1$s %2$s (first time)</string>
+    <string name="review_progress_number_missing" translatable="false">%1$s not given today (was %2$s)</string>
+    <string name="review_progress_text_changed" translatable="false">%1$s changed</string>
+    <string name="review_progress_text_first" translatable="false">%1$s written for the first time</string>
+    <string name="review_progress_number" translatable="false">%1$s %2$s</string>
+    <string name="review_progress_number_step" translatable="false">%1$s %2$s (%3$s)</string>
+    <string name="review_progress_before_note" translatable="false">Before the answer</string>
+    <string name="review_progress_note" translatable="false">Note</string>
+    <string name="review_progress_nothing_written" translatable="false">Reviewed; nothing written</string>
+    <!-- The box of a free-text row asked after the answer on a project card ("What I think now"). -->
+    <string name="review_progress_thoughts_hint" translatable="false">Having seen the progress, what do you think now?</string>
 </resources>

@@ -2,13 +2,19 @@
 
 package com.gitlab.mudlej.MjPdfReader.ui.reader
 
+import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.preference.PreferenceManager
 import com.gitlab.mudlej.MjPdfReader.R
+import com.gitlab.mudlej.MjPdfReader.data.Preferences
+import com.gitlab.mudlej.MjPdfReader.data.glasses.GlassesCamera
+import com.gitlab.mudlej.MjPdfReader.data.glasses.GlassesCameraException
+import com.gitlab.mudlej.MjPdfReader.data.glasses.GlassesCameraProblem
 import com.gitlab.mudlej.MjPdfReader.data.review.DocumentFeedback
 import com.gitlab.mudlej.MjPdfReader.data.review.FeedbackPictureImport
 import com.gitlab.mudlej.MjPdfReader.databinding.ViewFeedbackPicturesBinding
@@ -21,7 +27,10 @@ import kotlinx.coroutines.withContext
 /**
  * Add picture in a feedback editor (document-feedback.md §12): takes a photo with the camera app or
  * picks pictures with the system photo picker (no permission needed); each is made smaller and kept
- * on this phone by [FeedbackPictureImport] and added to the editor's [FeedbackPictureStrip].
+ * on this phone by [FeedbackPictureImport] and added to the editor's [FeedbackPictureStrip]. Glasses
+ * takes the picture with the smart glasses' camera, as an agent note's Send with picture does (shown
+ * when Settings has the glasses camera address). Current page, where the editor knows its page,
+ * adds a picture of that page of the PDF.
  *
  * Registers its activity results, so it is made while [activity] is being created.
  */
@@ -52,20 +61,77 @@ internal class FeedbackPictureSources(private val activity: AppCompatActivity) {
         addPictures(strip, uris.map { uri -> { FeedbackPictureImport.import(context, uri) } })
     }
 
-    /** The pictures strip of [binding], shown with [pictures]; Add picture goes to the camera or the gallery. */
-    fun strip(binding: ViewFeedbackPicturesBinding, pictures: List<DocumentFeedback.Picture>, editable: Boolean = true) =
-        FeedbackPictureStrip(activity, binding, pictures, editable, ::askForPicture).also { it.show() }
+    /** The page a comment is on, for Add picture's Current page: its 1-based [number], drawn by [render] off the main thread. */
+    class CurrentPage(val number: Int, val render: () -> Bitmap)
 
-    /** Add picture: the camera or the gallery. */
-    private fun askForPicture(strip: FeedbackPictureStrip) {
+    /**
+     * The pictures strip of [binding], shown with [pictures]; Add picture goes to the camera or the gallery,
+     * and to [page] when there is one.
+     */
+    fun strip(binding: ViewFeedbackPicturesBinding, pictures: List<DocumentFeedback.Picture>, editable: Boolean = true,
+              page: CurrentPage? = null) =
+        FeedbackPictureStrip(activity, binding, pictures, editable, { strip -> askForPicture(strip, page) },
+            ::takeGlassesPicture.takeIf { glassesCameraUrl() != null }).also { it.show() }
+
+    private fun glassesCameraUrl(): String? =
+        Preferences(PreferenceManager.getDefaultSharedPreferences(activity)).getGlassesCameraUrl()?.takeIf { it.isNotBlank() }
+
+    /** Glasses: the glasses take a picture (up to about 20 s), which is added as a camera photo is. */
+    private fun takeGlassesPicture(strip: FeedbackPictureStrip) {
+        val camera = GlassesCamera(baseUrl = ::glassesCameraUrl, log = { android.util.Log.i(TAG, it) })
+        val cache = activity.cacheDir
+        Toast.makeText(activity, R.string.feedback_picture_glasses_taking, Toast.LENGTH_SHORT).show()
+        val photo: () -> DocumentFeedback.Picture = {
+            val shot = try {
+                camera.takePhoto()
+            } catch (error: GlassesCameraException) {
+                throw java.io.IOException(activity.getString(glassesProblemText(error.problem)), error)
+            }
+            val file = File(cache, "feedback-glasses").apply { mkdirs() }.let { File(it, "glasses-${java.util.UUID.randomUUID()}.jpg") }
+            try {
+                file.writeBytes(shot.bytes)
+                FeedbackPictureImport.import(file)
+            } finally {
+                file.delete()
+            }
+        }
+        addPictures(strip, listOf(photo))
+    }
+
+    /** Add picture: [page] (Current page) when there is one, the camera or the gallery. */
+    private fun askForPicture(strip: FeedbackPictureStrip, page: CurrentPage?) {
+        val choices = listOfNotNull<Pair<String, () -> Unit>>(
+            page?.let { activity.getString(R.string.feedback_picture_current_page, it.number) to { addPage(strip, it) } },
+            activity.getString(R.string.feedback_picture_camera) to {
+                pictureTarget = strip
+                takePhoto()
+            },
+            activity.getString(R.string.feedback_picture_gallery) to {
+                pictureTarget = strip
+                galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+        )
         MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.feedback_picture_add)
-            .setItems(arrayOf(activity.getString(R.string.feedback_picture_camera), activity.getString(R.string.feedback_picture_gallery))) { _, which ->
-                pictureTarget = strip
-                if (which == 0) takePhoto() else galleryLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            }
+            .setItems(choices.map { it.first }.toTypedArray()) { _, which -> choices[which].second() }
             .show()
+    }
+
+    /** Current page: [page] drawn as a PNG and added as a picture is (made at most [FeedbackPictures.MAX_SIDE] pixels). */
+    private fun addPage(strip: FeedbackPictureStrip, page: CurrentPage) {
+        val cache = activity.cacheDir
+        val picture: () -> DocumentFeedback.Picture = {
+            val bitmap = page.render()
+            val file = File(cache, "feedback-page").apply { mkdirs() }.let { File(it, "page-${java.util.UUID.randomUUID()}.png") }
+            try {
+                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                FeedbackPictureImport.import(file)
+            } finally {
+                bitmap.recycle()
+                file.delete()
+            }
+        }
+        addPictures(strip, listOf(picture))
     }
 
     private fun takePhoto() {
@@ -113,5 +179,13 @@ internal class FeedbackPictureSources(private val activity: AppCompatActivity) {
 
     private companion object {
         const val TAG = "ThoughtsDocumentFeedback"
+
+        fun glassesProblemText(problem: GlassesCameraProblem): Int = when (problem) {
+            GlassesCameraProblem.NOT_SET_UP -> R.string.feedback_picture_glasses_not_set_up
+            GlassesCameraProblem.NOT_CONNECTED -> R.string.feedback_picture_glasses_not_connected
+            GlassesCameraProblem.NOT_ALLOWED -> R.string.feedback_picture_glasses_not_allowed
+            GlassesCameraProblem.CAMERA_BUSY -> R.string.feedback_picture_glasses_busy
+            GlassesCameraProblem.NO_PHOTO -> R.string.feedback_picture_glasses_no_photo
+        }
     }
 }

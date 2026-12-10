@@ -51,11 +51,16 @@ class GlassesCamera(
     private val connectTimeoutMillis: Int = 4_000,
     private val log: (String) -> Unit = {},
 ) {
-    fun takePhoto(): GlassesPhoto {
+    /**
+     * [size] is the glasses' photo size tier (`?size=`); [SIZE_HIGH], 3264×2448, keeps a screen or a page readable
+     * (a picture of the screen did not look good at the default 1440×1088). Glasses whose camera
+     * server takes no size ignore it.
+     */
+    fun takePhoto(size: String? = SIZE_HIGH): GlassesPhoto {
         val base = normalizedBaseUrl(baseUrl())
             ?: throw GlassesCameraException(GlassesCameraProblem.NOT_SET_UP, "No glasses camera address is set")
         val before = captures(base).keys
-        val shot = request(base, "/api/take-picture", 10_000)
+        val shot = request(base, "/api/take-picture" + (size?.let { "?size=" + URLEncoder.encode(it, "UTF-8") } ?: ""), 10_000)
         if (shot.status == 503 || shot.status == 409) {
             throw GlassesCameraException(GlassesCameraProblem.CAMERA_BUSY, "The glasses camera is busy (HTTP ${shot.status})")
         }
@@ -188,5 +193,8 @@ class GlassesCamera(
 
         /** The ASG camera server's port. */
         const val DEFAULT_PORT = 8089
+
+        /** The glasses' 3264×2448 photo tier ("max" would be about 4032×3024, more than a note's picture keeps). */
+        const val SIZE_HIGH = "high"
     }
 }

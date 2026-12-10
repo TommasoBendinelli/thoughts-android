@@ -69,6 +69,44 @@ internal const val AGENT_NOTE_TAB_SCHEME = "thoughts-agent-note"
 
 internal fun isAgentNoteTab(uri: String?): Boolean = uri?.startsWith("$AGENT_NOTE_TAB_SCHEME:") == true
 
+/** The data URI of an HTML page of the Library in its own window, which is one tab as a PDF is. */
+internal const val HTML_PAGE_TAB_SCHEME = "thoughts-html-page"
+
+internal fun isHtmlPageTab(uri: String?): Boolean = uri?.startsWith("$HTML_PAGE_TAB_SCHEME:") == true
+
+/**
+ * The data URI of a live web page in its own window (a live page of the Library or a note's web link,
+ * protocol/html-live-pages.md), which is one tab as a PDF is: the address without a text directive,
+ * so a link to another passage of an open page shows its tab.
+ */
+internal const val LIVE_PAGE_TAB_SCHEME = "thoughts-live-page"
+
+internal fun isLivePageTab(uri: String?): Boolean = uri?.startsWith("$LIVE_PAGE_TAB_SCHEME:") == true
+
+internal fun livePageTabUri(url: String): String =
+    "$LIVE_PAGE_TAB_SCHEME:" + com.gitlab.mudlej.MjPdfReader.data.html.TextFragment.withoutDirective(url)
+
+/** The address a live page tab shows, or null for another tab. */
+internal fun livePageTabAddress(uri: String?): String? = uri?.takeIf(::isLivePageTab)?.removePrefix("$LIVE_PAGE_TAB_SCHEME:")
+
+/** A web page, of the Library or live: not a PDF, so no PDF items in its tab menu. */
+internal fun isWebPageTab(uri: String?): Boolean = isHtmlPageTab(uri) || isLivePageTab(uri)
+
+/** Whether a tab's menu offers the PDF items (Copy for agent, the document's agent notes). */
+internal fun tabMenuHasPdfItems(uri: String?): Boolean = !isAgentNoteTab(uri) && !isWebPageTab(uri)
+
+/**
+ * The tab title of a live page from the title its page reports, or null when it reports none (a
+ * WebView reports the address itself while a page has no `<title>`).
+ */
+internal fun livePageTitle(reported: String?, url: String?): String? {
+    val title = reported?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (title.startsWith("http://", true) || title.startsWith("https://", true) || title.startsWith("about:", true)) return null
+    val address = url?.substringAfter("://")?.trimEnd('/')
+    if (address != null && title.trimEnd('/').equals(address, ignoreCase = true)) return null
+    return title
+}
+
 /** What the tabs need from the screen showing them: a reader, or an agent note (which keeps the defaults). */
 internal interface DocumentTabsHost {
     fun dismissPdfCommentSheet() = Unit
@@ -83,12 +121,16 @@ internal fun buildOpenDocumentTabs(
     currentDocument: CurrentDocumentSnapshot? = null,
     displayTitles: Map<Int, String> = emptyMap(),
     noteActivityClassName: String? = null,
+    pageActivityClassName: String? = null,
+    livePageActivityClassName: String? = null,
 ): List<OpenDocumentTab> {
     return snapshots
         .asSequence()
         .filter {
             (it.baseActivityClassName == readerActivityClassName ||
-                (noteActivityClassName != null && it.baseActivityClassName == noteActivityClassName)) &&
+                (noteActivityClassName != null && it.baseActivityClassName == noteActivityClassName) ||
+                (pageActivityClassName != null && it.baseActivityClassName == pageActivityClassName) ||
+                (livePageActivityClassName != null && it.baseActivityClassName == livePageActivityClassName)) &&
                     it.topActivityClassName != null
         }
         .mapNotNull { snapshot ->
@@ -115,6 +157,10 @@ internal fun buildOpenDocumentTabs(
 }
 
 internal fun documentTabTitle(documentUri: String): String {
+    // A live page before it reported a title: its host.
+    livePageTabAddress(documentUri)?.let { address ->
+        return runCatching { URI(address).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: address
+    }
     val rawPath = runCatching { URI(documentUri).rawPath }.getOrNull()
         ?: documentUri.substringBefore('?').substringBefore('#')
     val rawName = rawPath
@@ -182,6 +228,12 @@ internal class OpenDocumentTabsController(
     private val activity: AppCompatActivity,
     private val host: DocumentTabsHost,
     private val tabLayout: TabLayout,
+    /**
+     * Library titles and the PDF items of the tab menu, read from Thoughts' stores. False in the live
+     * page process (LivePageProcess), which has none of them: tabs are titled by their tasks' labels
+     * (a reader's is its display title) and their menu has no Copy for agent or agent notes.
+     */
+    private val libraryTitles: Boolean = true,
     private val readerPlace: () -> AgentReaderPlace = { AgentReaderPlace() },
     private val currentDocument: () -> CurrentDocumentSnapshot = { CurrentDocumentSnapshot(null, null) },
 ) {
@@ -192,14 +244,14 @@ internal class OpenDocumentTabsController(
     private var projects = JsonArray()
     private var titleTargets = emptyMap<Int, ReaderTitleTarget>()
     private var publicationTitles = emptyMap<String, String>()
-    private val sourceIndex = SourceLinkedPdfIndex()
+    private val sourceIndex = if (libraryTitles) SourceLinkedPdfIndex() else null
     private var reloadJob: Job? = null
-    private val titleChangesJob = activity.lifecycleScope.launch {
+    private val titleChangesJob = if (!libraryTitles) null else activity.lifecycleScope.launch {
         activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
             PendingChangesSignal.generation.collect { reloadTitles() }
         }
     }
-    private val titleObserver = sourceIndex.observe {
+    private val titleObserver = sourceIndex?.observe {
         activity.runOnUiThread { reloadTitles() }
     }
     private var tasksById: Map<Int, ActivityManager.AppTask> = emptyMap()
@@ -218,7 +270,10 @@ internal class OpenDocumentTabsController(
             try {
                 switchOpenDocumentTask(
                     dismissCurrentDocumentUi = { host.dismissPdfCommentSheet() },
-                    moveTargetTaskToFront = task::moveToFront,
+                    moveTargetTaskToFront = {
+                        com.gitlab.mudlej.MjPdfReader.ui.agentnotes.AgentNotesListActivity.closeOverDocument(documentTab.taskId)
+                        task.moveToFront()
+                    },
                 )
             } catch (error: RuntimeException) {
                 Log.w(tag, "Unable to switch to document task ${documentTab.taskId}", error)
@@ -276,7 +331,7 @@ internal class OpenDocumentTabsController(
         val currentPath = live.uri?.let(::documentTabPath)
         val currentTaskId = activity.taskId // A binder call; read it once.
         val stale = taskEntries.filter { (snapshot, _) ->
-            if (snapshot.taskId == currentTaskId || snapshot.baseActivityClassName != MainActivity::class.java.name) {
+            if (!libraryTitles || snapshot.taskId == currentTaskId || snapshot.baseActivityClassName != MainActivity::class.java.name) {
                 return@filter false
             }
             val other = liveDocuments[snapshot.taskId]
@@ -295,11 +350,11 @@ internal class OpenDocumentTabsController(
         }
         if (stale.isNotEmpty()) taskEntries = taskEntries - stale.toSet()
         tasksById = taskEntries.associate { (snapshot, appTask) -> snapshot.taskId to appTask }
-        val displayTitles = taskEntries.mapNotNull { (snapshot, _) ->
+        val displayTitles = if (!libraryTitles) emptyMap() else taskEntries.mapNotNull { (snapshot, _) ->
             val observed = liveDocuments[snapshot.taskId]
             val target = observed?.titleTarget ?: snapshot.titleTarget
             val uri = observed?.uri ?: snapshot.documentUri ?: return@mapNotNull null
-            if (isAgentNoteTab(uri)) return@mapNotNull null
+            if (isAgentNoteTab(uri) || isWebPageTab(uri)) return@mapNotNull null
             readerDisplayTitle(projects, publicationTitles, target, documentTabPath(uri),
                 PhoneRenderQueue.defaultCanonicalPdfDirectory())?.let { snapshot.taskId to it }
         }.toMap()
@@ -315,19 +370,22 @@ internal class OpenDocumentTabsController(
             currentDocument = live,
             displayTitles = displayTitles,
             noteActivityClassName = com.gitlab.mudlej.MjPdfReader.ui.agentnotes.AgentNoteActivity::class.java.name,
+            pageActivityClassName = com.gitlab.mudlej.MjPdfReader.ui.html.HtmlAttachmentActivity::class.java.name,
+            livePageActivityClassName = com.gitlab.mudlej.MjPdfReader.ui.html.LivePageActivity::class.java.name,
         )
         host.applyReaderDisplayTitle(displayTitles[activity.taskId])
         render(isFullscreen)
     }
 
     private fun reloadTitles() {
-        if (released) return
+        val index = sourceIndex
+        if (released || index == null) return
         reloadJob?.cancel()
         reloadJob = activity.lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 val catalogue = runCatching { LibraryProjectStore(activity).projects() }
                     .onFailure { Log.w(tag, "Could not refresh document display titles", it) }.getOrNull()
-                catalogue to sourceIndex.snapshot().libraryDisplayNamesByFilename
+                catalogue to index.snapshot().libraryDisplayNamesByFilename
             }
             if (released) return@launch
             loaded.first?.let { projects = it }
@@ -351,8 +409,8 @@ internal class OpenDocumentTabsController(
     fun release() {
         released = true
         reloadJob?.cancel()
-        titleChangesJob.cancel()
-        titleObserver.stopWatching()
+        titleChangesJob?.cancel()
+        titleObserver?.stopWatching()
         liveDocuments.remove(activity.taskId)
         tabLayout.removeOnTabSelectedListener(tabListener)
         tasksById = emptyMap()
@@ -401,9 +459,13 @@ internal class OpenDocumentTabsController(
             tabsOnSide(tabs, documentTab, left = false).isNotEmpty()
         // Like the desktop tab menu. The tab shows its full title elided, so copy the complete name.
         popup.menu.add(0, 3, 2, R.string.copy_document_tab_name)
-        val note = isAgentNoteTab(documentTab.documentUri)
+        // An agent note or a web page is not a PDF: no PDF text for an agent, no notes of a document; nor
+        // in the live page process, which reads none of Thoughts' stores.
+        val note = !libraryTitles || !tabMenuHasPdfItems(documentTab.documentUri)
         // Paste into Codex or Claude: the document, its source and the reader's place.
         if (!note) popup.menu.add(0, 6, 4, R.string.copy_document_for_agent)
+        // The same text sent to a session, as the Mac's Send to Agent.
+        if (!note) popup.menu.add(0, 8, 5, R.string.send_document_to_agent)
         // Notes an agent sent about this document; known only for a Library document.
         val documentId = if (note) null else runCatching { documentIdOf(documentTab) }.getOrNull()
         if (!note) popup.menu.add(0, 7, 6, R.string.agent_notes).isEnabled = !documentId.isNullOrBlank()
@@ -414,6 +476,7 @@ internal class OpenDocumentTabsController(
                     ClipData.newPlainText(documentTab.title, documentTab.title),
                 )
                 6 -> copyForAgent(documentTab)
+                8 -> chooseAgentSession(documentTab)
                 7 -> activity.startActivity(com.gitlab.mudlej.MjPdfReader.ui.agentnotes.AgentNotesListActivity.intent(
                     activity, documentId = documentId, subtitle = documentTab.title))
                 else -> return@setOnMenuItemClickListener false
@@ -432,10 +495,67 @@ internal class OpenDocumentTabsController(
         // (not while push delivers notes; AgentStudyListenerService.start says no then).
         com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentStudyListenerService.start(activity)
         val place = agentReaderPlaceForTab(documentTab.isCurrent, readerPlace, liveDocuments[documentTab.taskId])
+        activity.lifecycleScope.launch { copyAgentText(activity, agentText(documentTab, place)) }
+    }
+
+    /**
+     * Send to agent: the sessions a reply waker can wake (last one sent to first), then Copy for agent's text and
+     * the page the tab shows sent to the one picked ([com.gitlab.mudlej.MjPdfReader.ui.agentnotes.SendToAgent]).
+     */
+    private fun chooseAgentSession(documentTab: OpenDocumentTab) {
+        val app = activity.applicationContext
+        val sendToAgent = com.gitlab.mudlej.MjPdfReader.ui.agentnotes.SendToAgent
+        activity.lifecycleScope.launch {
+            val sessions = withContext(Dispatchers.IO) {
+                runCatching {
+                    sendToAgent.recipients(com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotes.api(app).wakers(), sendToAgent.lastSession(app))
+                }.onFailure { Log.w(tag, "Could not list the agent sessions: ${it.javaClass.simpleName}") }.getOrNull()
+            }
+            if (sessions.isNullOrEmpty()) {
+                Toast.makeText(activity, if (sessions == null) R.string.send_document_to_agent_offline else R.string.send_document_to_agent_none,
+                    Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.send_document_to_agent)
+                .setItems(sessions.map { it.choiceText }.toTypedArray<CharSequence>()) { _, index -> sendToAgent(documentTab, sessions[index]) }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    private fun sendToAgent(documentTab: OpenDocumentTab, session: com.gitlab.mudlej.MjPdfReader.ui.agentnotes.SendToAgent.Recipient) {
+        val app = activity.applicationContext
+        val sendToAgent = com.gitlab.mudlej.MjPdfReader.ui.agentnotes.SendToAgent
+        val place = agentReaderPlaceForTab(documentTab.isCurrent, readerPlace, liveDocuments[documentTab.taskId])
+        val page = place.page.coerceAtLeast(1)
+        val pages = place.pages.coerceAtLeast(page)
+        val fields = agentDocumentFields(projects, titleTargetOf(documentTab), documentTabPath(documentTab.documentUri),
+            PhoneRenderQueue.defaultCanonicalPdfDirectory(), documentTab.title)
+        val name = fields["document_name"]?.takeIf(String::isNotBlank) ?: documentTab.title
+        val studyPage = com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPage(
+            uri = android.net.Uri.parse(documentTab.documentUri), password = null, index = page - 1, pages = pages,
+            documentName = name, documentId = documentIdOf(documentTab), documentFilename = fields["pdf"]?.takeIf(String::isNotBlank),
+            reviewCardId = null,
+        )
+        activity.lifecycleScope.launch {
+            val text = agentText(documentTab, place)
+            val sent = text.codePointCount(0, text.length) <= sendToAgent.MAX_MESSAGE_CHARACTERS && withContext(Dispatchers.IO) {
+                com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPages.send(activity, studyPage, text, sendToAgent.title(name, page),
+                    sendToAgent.origin(page, pages, name, session.sessionId))
+            }
+            if (sent) sendToAgent.rememberLast(app, session.sessionId)
+            Toast.makeText(activity, activity.getString(
+                if (sent) R.string.send_document_to_agent_sent else R.string.send_document_to_agent_failed, session.label), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** What Copy for agent copies for [documentTab] at [place]: the document and place, then its cards and feedback. */
+    private suspend fun agentText(documentTab: OpenDocumentTab, place: AgentReaderPlace): String {
         val description = describeForAgent(documentTab, place)
         val documentId = documentIdOf(documentTab)
         val pdf = java.io.File(documentTabPath(documentTab.documentUri))
-        activity.lifecycleScope.launch {
+        run {
             // As on the desktop: the cards reviewed and the feedback given on this version of the PDF follow.
             val feedback = withContext(Dispatchers.IO) {
                 runCatching {
@@ -450,7 +570,7 @@ internal class OpenDocumentTabsController(
                         } ?: "")
                 }.onFailure { Log.w(tag, "Could not read the feedback for Copy for agent", it) }.getOrDefault("")
             }
-            copyAgentText(activity, description + feedback)
+            return description + feedback
         }
     }
 
@@ -511,10 +631,16 @@ internal class OpenDocumentTabsController(
                 customView.findViewById<TextView>(R.id.openDocumentTabTitle).apply {
                     text = documentTab.title
                     contentDescription = documentTab.title
-                    // The notes window's tab, titled by the note on screen: a pen marks it among the PDFs.
-                    if (isAgentNoteTab(documentTab.documentUri)) {
+                    // The notes window's tab, titled by the note on screen: a pen marks it among the PDFs;
+                    // a web page's tab (of the Library or live) has the Library's web page icon.
+                    val icon = when {
+                        isAgentNoteTab(documentTab.documentUri) -> R.drawable.ic_agent_note_outline
+                        isWebPageTab(documentTab.documentUri) -> R.drawable.ic_library_web_page
+                        else -> null
+                    }
+                    if (icon != null) {
                         val size = (18 * resources.displayMetrics.density).toInt()
-                        val pen = androidx.core.content.ContextCompat.getDrawable(activity, R.drawable.ic_agent_note_outline)
+                        val pen = androidx.core.content.ContextCompat.getDrawable(activity, icon)
                         pen?.setBounds(0, 0, size, size)
                         setCompoundDrawablesRelative(pen, null, null, null)
                         compoundDrawablePadding = (6 * resources.displayMetrics.density).toInt()

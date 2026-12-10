@@ -786,11 +786,12 @@
                 app:iconTint="@null" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/textSelectionFeedbackQuestionButton"
+                android:id="@+id/textSelectionAgentNoteButton"
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:backgroundTint="?attr/colorSurfaceContainerHigh"
-                android:contentDescription="@string/review_feedback_question"
+                android:contentDescription="@string/open_in_agent_notes"
+                android:tooltipText="@string/open_in_agent_notes"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
                 android:insetRight="0dp"
@@ -800,7 +801,7 @@
                 android:padding="8dp"
                 android:text=""
                 android:visibility="gone"
-                app:icon="@drawable/ic_feedback_question"
+                app:icon="@drawable/ic_agent_note_outline"
                 app:iconGravity="textStart"
                 app:iconPadding="0dp"
                 app:iconSize="22dp"
@@ -1046,7 +1047,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                app:constraint_referenced_ids="textSelectionCancelPassageButton,textSelectionSavePassageButton,textSelectionFeedbackButton,textSelectionFeedbackQuestionButton,textSelectionFeedbackCommentButton,textSelectionCopyButton,textSelectionMoreButton,textSelectionStrikethroughButton,textSelectionShareButton,textSelectionAddReviewButton,textSelectionNoteButton,textSelectionTranslateButton,textSelectionReadAloudButton,textSelectionDeleteHighlightButton"
+                app:constraint_referenced_ids="textSelectionCancelPassageButton,textSelectionSavePassageButton,textSelectionFeedbackButton,textSelectionAgentNoteButton,textSelectionFeedbackCommentButton,textSelectionCopyButton,textSelectionMoreButton,textSelectionStrikethroughButton,textSelectionShareButton,textSelectionAddReviewButton,textSelectionNoteButton,textSelectionTranslateButton,textSelectionReadAloudButton,textSelectionDeleteHighlightButton"
                 app:flow_horizontalAlign="center"
                 app:flow_horizontalGap="12dp"
                 app:flow_horizontalStyle="packed"

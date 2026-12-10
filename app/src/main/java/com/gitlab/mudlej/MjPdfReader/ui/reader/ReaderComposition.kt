@@ -140,6 +140,12 @@ class ReaderComposition(
     private val sourceLinkedPdfIndex = SourceLinkedPdfIndex()
     private var sourceLinkedPdfIndexObserver: FileObserver? = null
     private var verifiedSourceReloadPending = false
+    /**
+     * A newer version of the Library PDF on screen is ready and the tab keeps showing this one (* as the Mac, a blue
+     * dot and Reload new version): the toolbar shows Reload new version until it is used.
+     */
+    var newerVersionReady = false
+        private set
 
     private val pdfPickerLauncher: ActivityResultLauncher<Array<String>> = activity.registerForActivityResult(OpenDocument()) { selectedDocumentUri ->
         val exitOnCancel = pickerOpenedByBackButton
@@ -613,7 +619,46 @@ class ReaderComposition(
         if (documentLoader.state !is LoadState.Loaded) return
         sourceLinkedPdfIndex.invalidate()
         doc.projectReading?.let { refreshProjectReading(it); return }
-        documentLoader.refreshSourceLinkedPublication(::scheduleVerifiedSourceReload)
+        documentLoader.refreshSourceLinkedPublication(::offerNewerVersion)
+    }
+
+    /**
+     * A Sync brought a newer version of the Library PDF on screen: the tab keeps the version shown (its bytes kept
+     * where they stay put, [NewerPdfVersion]) and offers Reload new version, with a blue dot in the toolbar. When the
+     * shown version cannot be kept, it reloads as before.
+     */
+    private fun offerNewerVersion() {
+        if (newerVersionReady) return
+        val uri = doc.uri
+        val sha = doc.annotationPdfSha256
+        val shown = doc.renderUri?.takeIf { it.scheme == "file" }?.path?.let(::File)
+        scope.launch {
+            val kept = withContext(Dispatchers.IO) {
+                runCatching {
+                    NewerPdfVersion.keep(shown, sha, com.gitlab.mudlej.MjPdfReader.data.render.PhoneRenderQueue.defaultCanonicalPdfDirectory(),
+                        File(activity.cacheDir, "kept-pdf-versions"))
+                }.onFailure { android.util.Log.w("ThoughtsReader", "the shown version could not be kept", it) }.getOrNull()
+            }
+            if (activity.isFinishing || activity.isDestroyed || doc.uri != uri || doc.annotationPdfSha256 != sha) return@launch
+            if (kept == null) {
+                scheduleVerifiedSourceReload()
+                return@launch
+            }
+            doc.renderUri = Uri.fromFile(kept)
+            newerVersionReady = true
+            activity.updateActionBar()
+            AppSnackbar.make(binding.root, R.string.reader_newer_version_ready, Snackbar.LENGTH_LONG)
+                .setAction(R.string.reader_newer_version_reload) { showNewestVersion() }
+                .show()
+        }
+    }
+
+    /** Reload new version: the tab shows the newest version of its PDF (when it is safe, as any reload). */
+    fun showNewestVersion() {
+        if (!newerVersionReady) return
+        newerVersionReady = false
+        activity.updateActionBar()
+        scheduleVerifiedSourceReload()
     }
 
     /**
@@ -708,6 +753,11 @@ class ReaderComposition(
             override fun onDocumentReset() {
                 appUsageTracker.setReadingContext(activity, null)
                 currentUsageDocumentKey = null
+                // Any reload shows the newest version: nothing waits any more.
+                if (newerVersionReady) {
+                    newerVersionReady = false
+                    activity.updateActionBar()
+                }
             }
 
             override fun onDocumentLoaded(event: DocumentLoadedEvent) {
@@ -765,7 +815,7 @@ class ReaderComposition(
             override fun onDocumentReset() {
                 readerNavigationController.resetSearchResultState()
                 readerNavigationController.resetTableOfContentsState()
-                readerHistory.onDocumentReset()
+                readerHistory.onDocumentReset(sameDocument = documentLoader.reloadingSameDocument)
             }
 
             override fun onDocumentLoaded(event: DocumentLoadedEvent) {

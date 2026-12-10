@@ -20,6 +20,9 @@ import com.gitlab.mudlej.MjPdfReader.data.sync.SyncOperationStore
  */
 enum class HomeTab { DIARY, NOTES, LIBRARY, REVIEW, ANNOTATIONS }
 
+/** The tabs Home shows, as icons; Comments ([HomeTab.ANNOTATIONS]) opens from the menu, over them. */
+internal val HOME_PAGER_TABS: List<HomeTab> = HomeTab.entries.filter { it != HomeTab.ANNOTATIONS }
+
 enum class PullToRefreshAction { SYNC }
 
 enum class CachedFedoraStatusCode { SYNC_NEEDED, SYNCING, SYNCED, ERROR }

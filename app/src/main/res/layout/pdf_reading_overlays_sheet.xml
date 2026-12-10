@@ -43,7 +43,7 @@
             app:tint="?attr/colorOnSurfaceVariant" />
     </LinearLayout>
     <!-- Copy request: a request for an agent to make a reading overlay of this PDF, of the kind picked
-         here (ReadingOverlayRequests; the desktop has the same four). -->
+         here, with what is written in the box under it (ReadingOverlayRequests; the desktop has the same). -->
     <LinearLayout
         android:id="@+id/readingOverlaysRequest"
         android:layout_width="match_parent"
@@ -71,6 +71,30 @@
             android:text="@string/reading_overlay_request_copy"
             app:icon="@drawable/ic_copy" />
     </LinearLayout>
+    <!-- What the user wants of this overlay, in their words: the question of To answer a question, else a
+         requirement that comes before the kind's instructions. It goes into the request; empty, the request
+         is as before. Three lines, as on the desktop; the hint follows the kind. -->
+    <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/readingOverlaysRequestRequirementLayout"
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginBottom="8dp"
+        app:hintEnabled="false">
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/readingOverlaysRequestRequirement"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="top|start"
+            android:hint="@string/reading_overlay_request_requirement_placeholder"
+            android:importantForAutofill="no"
+            android:inputType="textCapSentences|textMultiLine"
+            android:maxLines="3"
+            android:minLines="3"
+            android:scrollbars="vertical"
+            android:textAppearance="?attr/textAppearanceBodyMedium" />
+    </com.google.android.material.textfield.TextInputLayout>
     <!-- An overlay= link whose overlay has not reached this phone yet. -->
     <TextView
         android:id="@+id/readingOverlaysWaiting"

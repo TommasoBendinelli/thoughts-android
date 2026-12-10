@@ -15,6 +15,37 @@
             android:textAppearance="?attr/textAppearanceBodySmall"
             android:textColor="?attr/colorOnSurfaceVariant"
             android:visibility="gone" />
+        <!-- A project card's progress since its last answer, then its diary, every earlier answer newest
+             first; the rows under it ask what the user thinks now. -->
+        <LinearLayout android:id="@+id/reviewTagSheetProgress"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:orientation="vertical"
+            android:visibility="gone">
+            <TextView android:id="@+id/reviewTagSheetProgressTitle"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/review_progress_title"
+                android:textAppearance="?attr/textAppearanceTitleSmall"
+                android:textStyle="bold"
+                android:textColor="?attr/colorOnSurface"
+                android:accessibilityHeading="true" />
+            <TextView android:id="@+id/reviewTagSheetProgressLine"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                android:textColor="?attr/colorOnSurface" />
+            <!-- At most part of the screen tall (set in code); a long diary scrolls inside it. -->
+            <com.gitlab.mudlej.MjPdfReader.ui.reader.ReviewDiaryScrollView android:id="@+id/reviewTagSheetDiaryScroll"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:fadeScrollbars="false"
+                android:scrollbars="vertical">
+                <TextView android:id="@+id/reviewTagSheetDiary"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:paddingEnd="6dp"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+            </com.gitlab.mudlej.MjPdfReader.ui.reader.ReviewDiaryScrollView>
+        </LinearLayout>
         <!-- Slider groups, always open, in record order. -->
         <LinearLayout android:id="@+id/reviewTagScales"
             android:layout_width="match_parent" android:layout_height="wrap_content"

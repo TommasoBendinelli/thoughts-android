@@ -66,8 +66,9 @@ fun agentNoteWokenName(wake: AgentNoteWake, string: (Int, Array<out Any>) -> Str
 
 /**
  * What the line says about [wake]: "<title> will be woken on the Mac", "The study session will be woken",
- * "<title> answers when it finishes its current task" while it runs a task, or for an offline
- * machine "The Mac is offline; the study session answers at <[time] of fallback_at> if it is still offline".
+ * "<title> answers when it finishes its current task" while it runs a task, "No study session is
+ * running · a new session will start" when none can be woken, or for an offline machine "The Mac
+ * is offline; the study session answers at <[time] of fallback_at> if it is still offline".
  */
 fun agentNoteWakeText(wake: AgentNoteWake, time: (Long) -> String, string: (Int, Array<out Any>) -> String): String {
     val name = agentNoteWokenName(wake, string)
@@ -77,6 +78,7 @@ fun agentNoteWakeText(wake: AgentNoteWake, time: (Long) -> String, string: (Int,
             wake.fallbackAtMillis?.let { string(R.string.agent_note_wake_offline, arrayOf(machine, time(it))) }
                 ?: string(R.string.agent_note_wake_offline_later, arrayOf(machine))
         }
+        wake.newSession -> string(R.string.agent_note_wake_new_session, emptyArray())
         wake.busy -> string(R.string.agent_note_wake_busy, arrayOf(name))
         wake.role == AgentNoteCoverer.RESPONDER -> string(R.string.agent_note_wake_fallback_woken, arrayOf(name))
         else -> string(R.string.agent_note_wake_woken, arrayOf(name, agentNoteMachineName(wake.machine, string)))
@@ -159,24 +161,54 @@ fun agentNoteAnswerLine(
     }
 }
 
+/** Who answers a reply, as the chip over a note's comment shows it: a name, and the symbol of its [agent]. */
+data class AgentNoteAnswererChip(val name: String, val agent: AgentKind?)
+
 /**
- * The chip over a note's comment: "Answered by: …" with who answers a reply now. A chosen agent is
- * named as chosen; on Automatic, the agent that listens, else the session a reply waker wakes. Null
- * while the server has not said, or cannot tell.
+ * The chip over a note's comment: who answers a reply now, by name only ("The study session", the session's title, no
+ * "Answered by:"), with which agent it is shown as a symbol instead of the chat icon. A chosen
+ * agent is named as chosen; on Automatic, the agent that listens, else the session a reply waker wakes. Null while
+ * the server has not said, or cannot tell.
+ *
+ * [senderTitle] and [senderAgent]: the conversation that sent the note (its origin's conversation_title and
+ * conversation_agent), for "the agent that sent it". [kindOf]: a session's agent by its id (the wakers' sessions),
+ * null when not known. The study session (the responder) is a Claude session; a topic owner nobody can place is too.
  */
-fun agentNoteAnsweredByChipText(answer: AgentNoteListeningAnswer?, string: (Int, Array<out Any>) -> String): String? {
+fun agentNoteAnswererChip(
+    answer: AgentNoteListeningAnswer?,
+    senderTitle: String?,
+    senderAgent: AgentKind?,
+    kindOf: (String?) -> AgentKind?,
+    string: (Int, Array<out Any>) -> String,
+): AgentNoteAnswererChip? {
     answer ?: return null
     val chosen = answer.answerBy
     val wake = answer.wake
     val named = chosen?.coverer ?: answer.coverer
-    val who = when {
-        namesTheListener(answer.state, named, wake) && named != null -> agentNoteCovererName(named, string)
-        wake != null -> agentNoteWokenName(wake, string)
-        chosen != null -> agentNoteCovererName(chosen.coverer, string)
-        answer.state == AgentNoteListening.NOT_LISTENING -> string(R.string.agent_note_answered_by_nobody, emptyArray())
-        else -> return null
+    val sender = senderTitle?.replace(Regex("\\s+"), " ")?.trim()?.takeIf(String::isNotEmpty)
+    fun agentOf(role: String, conversationId: String?): AgentKind? = when (role) {
+        AgentNoteCoverer.RESPONDER -> AgentKind.CLAUDE
+        AgentNoteCoverer.SENDER -> senderAgent ?: kindOf(conversationId)
+        else -> kindOf(conversationId) ?: AgentKind.CLAUDE
     }
-    return string(R.string.agent_note_answered_by, arrayOf(who))
+    fun nameOf(coverer: AgentNoteCoverer): String = when {
+        coverer.role == AgentNoteCoverer.RESPONDER -> string(R.string.agent_note_wake_fallback, emptyArray())
+        coverer.role == AgentNoteCoverer.SENDER && sender != null -> sender
+        else -> agentNoteAgentName(coverer, string)
+    }
+    return when {
+        namesTheListener(answer.state, named, wake) && named != null ->
+            AgentNoteAnswererChip(nameOf(named), agentOf(named.role, chosen?.conversationId))
+        wake != null -> AgentNoteAnswererChip(
+            if (wake.role == AgentNoteCoverer.SENDER && wake.title == null && sender != null) sender
+            else agentNoteWokenName(wake, string),
+            agentOf(wake.role, wake.conversationId),
+        )
+        chosen != null -> AgentNoteAnswererChip(nameOf(chosen.coverer), agentOf(chosen.role, chosen.conversationId))
+        answer.state == AgentNoteListening.NOT_LISTENING ->
+            AgentNoteAnswererChip(string(R.string.agent_note_answerer_nobody, emptyArray()), null)
+        else -> null
+    }
 }
 
 /** One entry of the list "Change" opens: [agent] null is Automatic. */
@@ -248,6 +280,7 @@ fun agentNoteSentText(
     wake: AgentNoteWake? = null,
 ): String {
     if (delivered && wake != null && !namesTheListener(listening, coverer, wake)) {
+        if (wake.newSession && wake.willBeWoken) return string(R.string.agent_note_sent_new_session, emptyArray())
         return string(R.string.agent_note_sent_will_be_woken, arrayOf(agentNoteWokenName(wake, string)))
     }
     val status = agentNoteSentStatus(delivered, listening)

@@ -44,7 +44,7 @@ class StudyControlsTest {
         assertEquals("Instant notes", strings["agent_notes_study_mode"])
         assertEquals("Notes pop up even when Thoughts is closed; pauses after an hour without use", strings["agent_notes_study_mode_detail"])
         assertEquals("Notes arrive instantly", strings["agent_notes_push_arrives"])
-        assertEquals("Start a new study session", strings["agent_notes_start_study_session"])
+        assertEquals("Start a new agent note session", strings["agent_notes_start_study_session"])
         assertEquals(
             "The prompt is on the clipboard. Paste it into a new Claude session on the computer where your glasses captures arrive: " +
                 "in the Claude app, Code, then that computer, then a new session. You do not need a new session to reply to a note: " +
@@ -62,12 +62,15 @@ class StudyControlsTest {
     }
 
     @Test fun aNewStudySessionStartsFromAgentNotesNotFromTheHomeMenu() {
-        // The Home menu keeps only Agent notes (and Instant notes without push): no status line, no session row.
+        // The Home menu keeps only Instant notes (without push): no status line, no session row. Agent notes is
+        // next to the title, and Comments is in the menu instead.
         val home = File("src/main/res/layout/dialog_home_menu.xml").readText()
         assertFalse(home.contains("@+id/pushActiveLine"))
         assertFalse(home.contains("@+id/startStudySessionRow"))
-        assertTrue(home.contains("@+id/agentNotesRow"))
+        assertFalse(home.contains("@+id/agentNotesRow"))
+        assertTrue(home.contains("@+id/commentsRow"))
         assertTrue(home.contains("@+id/studyModeSwitch"))
+        assertTrue(File("src/main/res/layout/activity_home.xml").readText().contains("@+id/homeAgentNotesButton"))
         // Agent notes has New session at the top right, always shown as its words, after Mark All as Read.
         val menu = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
             .parse(File("src/main/res/menu/agent_notes_list_menu.xml"))

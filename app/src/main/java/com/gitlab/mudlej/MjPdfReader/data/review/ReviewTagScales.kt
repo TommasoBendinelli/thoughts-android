@@ -42,8 +42,10 @@ object ReviewTagScales {
      * offered, so a new answer keeps only these.
      */
     fun onlySteps(chosen: List<String>, groups: List<ReviewTagGroups.Group>, mapping: Map<String, String> = emptyMap()): List<String> {
-        val steps = ReviewTagGroups.resolved(groups, mapping).flatMap { it.scale.orEmpty() }.toSet()
-        return chosen.filter { canonical(it, mapping) in steps }
+        val resolved = ReviewTagGroups.resolved(groups, mapping)
+        val steps = resolved.flatMap { it.scale.orEmpty() }.toSet()
+        // A number row's value ("37%") counts as its step.
+        return chosen.filter { tag -> canonical(tag, mapping) in steps || resolved.any { ReviewTagGroups.rangeValue(it, tag) != null } }
     }
 
     /**
@@ -51,8 +53,11 @@ object ReviewTagScales {
      * order), then the other chosen tags as chosen. Merged names show as the tag they became.
      */
     fun summaryTags(chosen: List<String>, groups: List<ReviewTagGroups.Group>, mapping: Map<String, String> = emptyMap()): List<String> {
-        val scales = ReviewTagGroups.resolved(groups, mapping).mapNotNull { it.scale }
-        val steps = scales.flatMap { chosenSteps(it, chosen, mapping) }
+        // A number row's value ("57%") is its group's step here.
+        val steps = ReviewTagGroups.resolved(groups, mapping).flatMap { group ->
+            group.scale?.let { chosenSteps(it, chosen, mapping) }
+                ?: chosen.filter { ReviewTagGroups.rangeValue(group, it) != null }.take(1)
+        }
         val stepSet = steps.toSet()
         val rest = chosen.filter { canonical(it, mapping) !in stepSet }
         return (steps + rest).distinct()

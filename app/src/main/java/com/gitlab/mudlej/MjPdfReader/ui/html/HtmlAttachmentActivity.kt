@@ -2,27 +2,48 @@
 
 package com.gitlab.mudlej.MjPdfReader.ui.html
 
+import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.preference.PreferenceManager
 import com.gitlab.mudlej.MjPdfReader.R
 import com.gitlab.mudlej.MjPdfReader.core.io.browserLinkIntent
 import com.gitlab.mudlej.MjPdfReader.core.ui.copyToClipboard
+import com.gitlab.mudlej.MjPdfReader.data.Preferences
+import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotesPush
+import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentStudyMode
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentCards
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentFile
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlReaderModel
 import com.gitlab.mudlej.MjPdfReader.data.html.LivePageStub
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewStore
 import com.gitlab.mudlej.MjPdfReader.data.source.OfflineSourceBundleStore
+import com.gitlab.mudlej.MjPdfReader.databinding.ActivityHtmlPageBinding
+import com.gitlab.mudlej.MjPdfReader.ui.agentnotes.AgentNotesListActivity
+import com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyModeControls
+import com.gitlab.mudlej.MjPdfReader.ui.home.HomeActivity
 import com.gitlab.mudlej.MjPdfReader.ui.links.HtmlAttachmentLink
+import com.gitlab.mudlej.MjPdfReader.ui.reader.CurrentDocumentSnapshot
+import com.gitlab.mudlej.MjPdfReader.ui.reader.DocumentTabsHost
+import com.gitlab.mudlej.MjPdfReader.ui.reader.HTML_PAGE_TAB_SCHEME
+import com.gitlab.mudlej.MjPdfReader.ui.reader.OpenDocumentTabsController
+import com.gitlab.mudlej.MjPdfReader.ui.reader.actions.ReaderAction
+import com.gitlab.mudlej.MjPdfReader.ui.reader.actions.ReaderMenuContent
+import com.gitlab.mudlej.MjPdfReader.ui.reader.actions.ReaderMenuSection
+import com.gitlab.mudlej.MjPdfReader.ui.reader.actions.showReaderActionsDialog
+import com.gitlab.mudlej.MjPdfReader.ui.reader.isHtmlPageTab
 import com.gitlab.mudlej.MjPdfReader.ui.review.ReviewCardDetailsActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.gson.JsonArray
@@ -36,10 +57,13 @@ import java.io.File
  * HTML attachment pages opened outside the reader (the Library's source list), and the
  * **Open in browser** path for every page.
  *
- * In-app (the default): the page in a full-screen [HtmlAttachmentView] with its own scripts, the
- * page's review cards highlighted, Copy, and Open in browser / Close in the menu. Cards are made
- * from the reader ([com.gitlab.mudlej.MjPdfReader.ui.reader.HtmlAttachmentReaderController]),
- * where the document whose link opened the page owns them.
+ * In-app (the default): the page with its own scripts and its review cards highlighted, in a window
+ * shaped as the reader's: one of the open-document
+ * tabs (its own task, data `thoughts-html-page:<path>`, so opening it again shows that tab), Home
+ * in the bar, and the reader's menu grid with Open in browser, Agent notes, Study session, Reload
+ * and Close. Cards are made from the reader
+ * ([com.gitlab.mudlej.MjPdfReader.ui.reader.HtmlAttachmentReaderController]), where the document
+ * whose link opened the page owns them.
  *
  * In the browser (`browser` extra, and desktop file links with a local copy): the old loopback
  * server ([OfflineHtmlService]) and the external browser.
@@ -47,7 +71,7 @@ import java.io.File
  * A live page (its HTML is a live stub, protocol/html-live-pages.md) opens in [LivePageActivity]
  * instead; in the browser it shows its stub, which links its address.
  */
-class HtmlAttachmentActivity : AppCompatActivity() {
+class HtmlAttachmentActivity : AppCompatActivity(), DocumentTabsHost {
     private val link get() = intent.getStringExtra("link").orEmpty()
     private val filename get() = intent.getStringExtra("pdf").orEmpty()
     private val inBrowser get() = intent.getBooleanExtra("browser", false)
@@ -56,6 +80,9 @@ class HtmlAttachmentActivity : AppCompatActivity() {
     private var page: HtmlAttachmentView? = null
     private var shown: HtmlAttachmentFile? = null
     private var ready = false
+    private var pageTitle: String? = null
+    /** The reader's tabs; this window is one of them when it was opened as a page tab. */
+    private var tabs: OpenDocumentTabsController? = null
     private val chooseHtml = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) finish() else lifecycleScope.launch {
             try {
@@ -81,7 +108,7 @@ class HtmlAttachmentActivity : AppCompatActivity() {
                 val path = HtmlAttachmentLink.parse(link) ?: error("This HTML attachment link is invalid.")
                 val pdf = filename.takeUnless { intent.getBooleanExtra("from_sources", false) || it.isBlank() }
                 val attachment = withContext(Dispatchers.IO) {
-                    OfflineSourceBundleStore(this@HtmlAttachmentActivity).htmlAttachmentFile(path, pdf)
+                    resolveForTest?.invoke(path, pdf) ?: OfflineSourceBundleStore(this@HtmlAttachmentActivity).htmlAttachmentFile(path, pdf)
                 } ?: error(getString(R.string.html_attachment_not_downloaded))
                 // A live page's stub (protocol/html-live-pages.md): its address opens in the live page view.
                 val live = if (inBrowser) null else withContext(Dispatchers.IO) { LivePageStub.read(attachment.file) }
@@ -104,17 +131,25 @@ class HtmlAttachmentActivity : AppCompatActivity() {
 
     private fun showInApp(attachment: HtmlAttachmentFile) {
         shown = attachment
-        // The theme has no action bar (the browser path shows nothing): a toolbar of its own.
-        val toolbar = com.google.android.material.appbar.MaterialToolbar(this)
-        val layout = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            fitsSystemWindows = true
-            addView(toolbar, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        setSupportActionBar(toolbar)
-        title = HtmlAttachmentCards.servedName(attachment.path)
+        // The theme has no action bar (the browser path shows nothing): the reader's bar and tabs of its own.
+        val binding = ActivityHtmlPageBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        setSupportActionBar(binding.htmlPageToolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        supportActionBar?.setHomeAsUpIndicator(R.drawable.ic_home)
+        // The page's name is its tab's, as a document's is.
+        supportActionBar?.setDisplayShowTitleEnabled(false)
+        val name = HtmlAttachmentCards.servedName(attachment.path)
+        pageTitle = name
+        title = name
+        @Suppress("DEPRECATION")
+        setTaskDescription(ActivityManager.TaskDescription(name))
+        if (isHtmlPageTab(intent.data?.toString())) {
+            tabs = OpenDocumentTabsController(this, this, binding.htmlPageTabs) {
+                CurrentDocumentSnapshot(uri = intent.data?.toString(), title = pageTitle)
+            }
+            tabs?.refresh(isFullscreen = false)
+        }
         val view = HtmlAttachmentView(this).apply {
             listener = HtmlAttachmentView.Listener { type, message -> onViewerMessage(type, message) }
             onExternalLink = { uri -> runCatching { startActivity(browserLinkIntent(uri.toString())) } }
@@ -134,8 +169,7 @@ class HtmlAttachmentActivity : AppCompatActivity() {
             }
         }
         page = view
-        layout.addView(view, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        setContentView(layout)
+        binding.htmlPageContent.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         view.show(attachment, JsonObject().apply { addProperty("theme", "system") })
         invalidateOptionsMenu()
     }
@@ -179,21 +213,67 @@ class HtmlAttachmentActivity : AppCompatActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         if (shown == null) return false
-        menu.add(0, ITEM_BROWSER, 0, R.string.html_attachment_open_in_browser).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        menu.add(0, ITEM_CLOSE, 1, R.string.close).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        // One menu button, as the reader's: every action of the page is in its grid.
+        menu.add(0, ITEM_ACTIONS, 0, R.string.actions).setIcon(R.drawable.ic_burger_menu)
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
-            ITEM_BROWSER -> shown?.let { attachment -> lifecycleScope.launch { runCatching { openBrowser(attachment.file, finish = false) }.onFailure { fail(Exception(it.message, it)) } } }
-            ITEM_CLOSE, android.R.id.home -> finish()
+            ITEM_ACTIONS -> showActions()
+            android.R.id.home -> startActivity(Intent(this, HomeActivity::class.java))
             else -> return super.onOptionsItemSelected(item)
         }
         return true
     }
 
+    /** The reader's menu grid with what applies to a page; Study session shows as it does in the reader. */
+    @VisibleForTesting
+    internal fun showActions() {
+        val attachment = shown ?: return
+        val instant = AgentNotesPush.isActive(this) || AgentStudyMode.isOn(this)
+        showReaderActionsDialog(this, ReaderMenuContent(listOf(ReaderMenuSection(listOf(
+            ReaderAction(R.string.html_attachment_open_in_browser, R.drawable.ic_open_in_new) {
+                lifecycleScope.launch {
+                    runCatching { openBrowser(attachment.file, finish = false) }.onFailure { fail(Exception(it.message, it)) }
+                }
+            },
+            ReaderAction(R.string.agent_notes, R.drawable.ic_agent_note_outline) {
+                startActivity(AgentNotesListActivity.intent(this))
+            },
+            ReaderAction(R.string.agent_notes_study_session,
+                if (instant) R.drawable.ic_agent_note else R.drawable.ic_agent_note_outline) {
+                StudyModeControls.showPanel(this, Preferences(PreferenceManager.getDefaultSharedPreferences(this)))
+            },
+            ReaderAction(R.string.html_attachment_reload, R.drawable.ic_refresh) { reload() },
+            ReaderAction(R.string.close, R.drawable.ic_close) { finish() },
+        )))))
+    }
+
+    /** Reload: the page as the phone has it now (a Sync may have brought a newer version). */
+    private fun reload() {
+        val current = shown ?: return
+        lifecycleScope.launch {
+            val pdf = filename.takeUnless { intent.getBooleanExtra("from_sources", false) || it.isBlank() }
+            val fresh = withContext(Dispatchers.IO) {
+                runCatching { OfflineSourceBundleStore(this@HtmlAttachmentActivity).htmlAttachmentFile(current.path, pdf) }.getOrNull()
+            } ?: current
+            shown = fresh
+            ready = false
+            highlighted = emptySet()
+            page?.show(fresh, JsonObject().apply { addProperty("theme", "system") })
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        tabs?.refresh(isFullscreen = false)
+    }
+
     override fun onDestroy() {
+        tabs?.release()
+        tabs = null
         page?.destroy()
         page = null
         super.onDestroy()
@@ -228,14 +308,28 @@ class HtmlAttachmentActivity : AppCompatActivity() {
 
     companion object {
         private const val ITEM_COPY = 301
-        private const val ITEM_BROWSER = 302
-        private const val ITEM_CLOSE = 303
+        private const val ITEM_ACTIONS = 302
+
+        /** Instrumented tests: the page file for a path, instead of the Library's source bundle. */
+        @VisibleForTesting
+        internal var resolveForTest: ((path: String, pdf: String?) -> HtmlAttachmentFile?)? = null
+
+        /**
+         * A page in the app, as a tab of its own: a task per page (its data names the page), so
+         * opening the page again shows its tab. The window's last step removes the task
+         * (autoRemoveFromRecents), also when a live page's view takes its place.
+         */
+        private fun pageTab(context: Context, path: String): Intent =
+            Intent(context, HtmlAttachmentActivity::class.java)
+                .setData(Uri.parse("$HTML_PAGE_TAB_SCHEME:$path"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+                .apply { if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                .putExtra("link", "thoughts-html:$path")
 
         /** A page of the Library's source list: in the app. */
         fun openSource(context: Context, path: String) {
             if (!HtmlAttachmentLink.isPath(path)) return
-            context.startActivity(Intent(context, HtmlAttachmentActivity::class.java)
-                .putExtra("link", "thoughts-html:$path").putExtra("from_sources", true))
+            context.startActivity(pageTab(context, path).putExtra("from_sources", true))
         }
 
         /** Open in browser: the page through the loopback server in the external browser (the old path). */
@@ -252,7 +346,10 @@ class HtmlAttachmentActivity : AppCompatActivity() {
          */
         fun open(context: Context, link: String?, pdfFilename: String): Boolean {
             if (link == null || (!link.startsWith("thoughts-html:", true) && !LocalHtmlAttachments.handles(link))) return false
-            context.startActivity(Intent(context, HtmlAttachmentActivity::class.java).putExtra("link", link).putExtra("pdf", pdfFilename))
+            val path = HtmlAttachmentLink.parse(link)
+            val intent = if (path != null) pageTab(context, path).putExtra("link", link)
+                else Intent(context, HtmlAttachmentActivity::class.java).putExtra("link", link)
+            context.startActivity(intent.putExtra("pdf", pdfFilename))
             return true
         }
     }

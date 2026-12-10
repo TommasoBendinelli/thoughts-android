@@ -312,6 +312,33 @@ class AgentNotesClientTest {
         assertArrayEquals(photo, Base64.getDecoder().decode(sent["data_base64"].asString))
     }
 
+    /** The message box's pictures go apart, in order, as photos (agent_note_reply_photo_lists_v1). */
+    @Test fun postsSeveralPhotosInOrder() {
+        val server = server { json("""{"reply_id":"r-6","note_id":"n-1"}""", 201) }
+        val png = Random(7).nextBytes(10)
+        val photos = listOf(Random(8).nextBytes(1001), Random(9).nextBytes(17), Random(10).nextBytes(2))
+        client(server.baseUrl).postReplyWithPhotos(
+            "n-1", "r-6", png, "image/png", null, "Three pictures",
+            listOf(
+                AgentNoteReplyPhotoUpload(photos[0], "image/jpeg", "PHONE_1"),
+                AgentNoteReplyPhotoUpload(photos[1], "image/jpeg", null),
+                AgentNoteReplyPhotoUpload(photos[2], "image/png", "IMG_3"),
+            ),
+            "none",
+        )
+        val request = server.requests.single()
+        assertEquals(request.body.size.toString(), request.headers["content-length"])
+        val body = JsonParser.parseString(request.text).asJsonObject
+        assertEquals(setOf("reply_id", "message", "sources", "image", "photos"), body.keySet())
+        val sent = body.getAsJsonArray("photos").map { it.asJsonObject }
+        assertEquals(listOf("image/jpeg", "image/jpeg", "image/png"), sent.map { it["media_type"].asString })
+        assertEquals(listOf("PHONE_1", null, "IMG_3"), sent.map { it["capture"]?.asString })
+        photos.forEachIndexed { index, bytes ->
+            assertArrayEquals(bytes, Base64.getDecoder().decode(sent[index]["data_base64"].asString))
+        }
+        assertArrayEquals(png, Base64.getDecoder().decode(body.getAsJsonObject("image")["data_base64"].asString))
+    }
+
     @Test fun theReplyCarriesWhatTheAgentMayUse() {
         val server = server { request ->
             val sent = JsonParser.parseString(request.text).asJsonObject["sources"] ?: com.google.gson.JsonNull.INSTANCE

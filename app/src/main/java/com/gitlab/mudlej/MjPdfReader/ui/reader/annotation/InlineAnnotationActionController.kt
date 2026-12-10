@@ -184,6 +184,11 @@ class InlineAnnotationActionController(
      * drawn on, commented and sent (in place of the agent bar under the page, 28 Nov 2026). Null hides it.
      */
     var openInAgentNotes: ((Float, Float) -> Unit)? = null
+    /**
+     * Open in Agent Notes on a selection: its page as an agent note, the selection marked on it. It took Question…'s
+     * place.
+     */
+    var openSelectionInAgentNotes: ((PDFView.HighlightRequest) -> Unit)? = null
     private var lastFeedbackTapDownTime = Long.MIN_VALUE
     private var activeHighlightAnnotation: PDFView.HighlightAnnotation? = null
     private var selectionBoundsInPdf: RectF? = null
@@ -195,31 +200,32 @@ class InlineAnnotationActionController(
     private var selectionActionsPreferTop = false
     private var longPressPopup: PopupMenu? = null
     private var longPressAnchor: View? = null
-    private var copyForAgentPopup: PopupMenu? = null
     private var lastOpenedCommentTapDownTime = Long.MIN_VALUE
     private val whitespaceRegex = Regex("\\s+")
 
     fun configure(onSaveClicked: () -> Unit) {
-        binding.textSelectionCopyButton.setOnClickListener {
-            if (copySelectedText()) {
-                dismissCard()
-            }
-        }
-        // A tap copies the raw text; a long press offers the text a coding agent needs.
-        binding.textSelectionCopyButton.setOnLongClickListener { button ->
-            showCopyForAgentMenu(button)
+        // A tap copies for agent, the text a coding agent needs; holding copies the text alone.
+        binding.textSelectionCopyButton.setOnClickListener { copySelectionForAgent() }
+        binding.textSelectionCopyButton.setOnLongClickListener {
+            if (copySelectedText()) dismissCard()
             true
         }
+        binding.textSelectionCopyButton.contentDescription = activity.getString(R.string.copy_document_for_agent)
         ViewCompat.replaceAccessibilityAction(
             binding.textSelectionCopyButton,
             AccessibilityActionCompat.ACTION_LONG_CLICK,
-            activity.getString(R.string.copy_document_for_agent),
+            activity.getString(R.string.copy_text_only),
             null,
         )
         // One Feedback button (28 Nov 2026): the editor it opens offers Like and Dislike. Its two-colour icon keeps its colours.
         binding.textSelectionFeedbackButton.iconTint = null
         binding.textSelectionFeedbackButton.setOnClickListener { giveFeedback(ReviewFeedbackActions.Action.FEEDBACK) }
-        binding.textSelectionFeedbackQuestionButton.setOnClickListener { giveFeedback(ReviewFeedbackActions.Action.QUESTION) }
+        binding.textSelectionAgentNoteButton.setOnClickListener {
+            val request = binding.pdfView.getHighlightRequest() ?: return@setOnClickListener
+            binding.pdfView.clearTextSelection()
+            hideActions()
+            openSelectionInAgentNotes?.invoke(request)
+        }
         binding.textSelectionFeedbackCommentButton.setOnClickListener { giveFeedback(ReviewFeedbackActions.Action.COMMENT) }
         binding.textSelectionSavePassageButton.setOnClickListener { saveFeedbackPassage() }
         binding.textSelectionMoreButton.setOnClickListener {
@@ -516,7 +522,9 @@ class InlineAnnotationActionController(
         binding.pdfView.clearSelectedHighlightAnnotation()
         val request = binding.pdfView.getHighlightRequest()
         val feedbackActions = request?.let(::feedbackActionsFor)
-        showReviewFeedbackActions(feedbackActions, question = request?.let(::questionActionsFor) != null)
+        showReviewFeedbackActions(feedbackActions)
+        binding.textSelectionAgentNoteButton.visibility =
+            if (request != null && openSelectionInAgentNotes != null) View.VISIBLE else View.GONE
         binding.textSelectionStrikethroughButton.visibility = View.VISIBLE
         binding.textSelectionCopyButton.visibility = View.VISIBLE
         binding.textSelectionShareButton.visibility = View.VISIBLE
@@ -540,13 +548,13 @@ class InlineAnnotationActionController(
     }
 
     /**
-     * Feedback (Like or Dislike in its editor), Question… and, on a document, Comment…. In a card's answer the
-     * Feedback editor has its own text, so Comment… is left out, and Question… asks about the document.
+     * Feedback (Like or Dislike in its editor) and, on a document, Comment…. In a card's answer the Feedback editor has
+     * its own text, so Comment… is left out. Open in Agent Notes goes with them while a selection is shown.
      */
-    private fun showReviewFeedbackActions(actions: ReviewFeedbackActions?, question: Boolean = false) {
+    private fun showReviewFeedbackActions(actions: ReviewFeedbackActions?) {
         val visible = actions != null
         binding.textSelectionFeedbackButton.visibility = if (visible) View.VISIBLE else View.GONE
-        binding.textSelectionFeedbackQuestionButton.visibility = if (visible && question) View.VISIBLE else View.GONE
+        if (!visible) binding.textSelectionAgentNoteButton.visibility = View.GONE
         binding.textSelectionFeedbackCommentButton.visibility = if (actions?.offersQuestion == true) View.VISIBLE else View.GONE
     }
 
@@ -633,7 +641,6 @@ class InlineAnnotationActionController(
 
     fun hideActions() {
         dismissLongPressMenu()
-        copyForAgentPopup?.dismiss()
         selectionMenuFull = false
         activeHighlightAnnotation = null
         binding.pdfView.clearSelectedHighlightAnnotation()
@@ -1020,21 +1027,6 @@ class InlineAnnotationActionController(
         return true
     }
 
-    private fun showCopyForAgentMenu(anchor: View) {
-        if (selectedText().isBlank()) return
-        copyForAgentPopup?.dismiss()
-        val popup = PopupMenu(activity, anchor)
-        popup.menu.add(0, COPY_FOR_AGENT_ITEM, 0, R.string.copy_document_for_agent)
-        popup.setOnMenuItemClickListener { item ->
-            if (item.itemId != COPY_FOR_AGENT_ITEM) return@setOnMenuItemClickListener false
-            copySelectionForAgent()
-            true
-        }
-        popup.setOnDismissListener { if (copyForAgentPopup === it) copyForAgentPopup = null }
-        copyForAgentPopup = popup
-        popup.show()
-    }
-
     private fun copySelectionForAgent() {
         val text = selectedText()
         if (text.isBlank()) return
@@ -1180,7 +1172,6 @@ class InlineAnnotationActionController(
         private const val MENU_EDIT_SOURCE = 2
         private const val MENU_ADD_REVIEW_CARD = 3
         private const val MENU_OPEN_IN_AGENT_NOTES = 4
-        private const val COPY_FOR_AGENT_ITEM = 1
     }
 }
 

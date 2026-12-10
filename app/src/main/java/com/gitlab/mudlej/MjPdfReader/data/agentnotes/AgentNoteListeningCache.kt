@@ -141,6 +141,13 @@ class AgentNoteServerCapabilities(
         return capability in fetched
     }
 
+    /** Forgets what was kept (a test switches servers). */
+    @androidx.annotation.VisibleForTesting
+    fun forget() = synchronized(this) {
+        kept = null
+        keptAtMillis = 0L
+    }
+
     companion object {
         /** The capabilities of the server this process talks to. */
         val shared = AgentNoteServerCapabilities()

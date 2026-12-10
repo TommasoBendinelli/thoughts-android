@@ -34,6 +34,11 @@ import java.util.UUID
  * before the answer is shown (e.g. Feeling); [PHASE_BEFORE_AND_AFTER]: before (a prediction) and
  * again after it, starting at the prediction (e.g. Recall). Absent: only after the answer. Any other
  * value (a later client's) stays in [Group.extra], unchanged, and the group counts as after.
+ *
+ * A group may also carry `card_kind` (4 Dec 2026): [ReviewKinds.KNOWLEDGE] or [ReviewKinds.PROJECT],
+ * asked only on that kind of card (a project card asks how far the work is where a knowledge card
+ * asks Confidence). Absent: on every card. Another value stays in [Group.extra] and the group is
+     * asked on every card. A review passes its card's kind to [groupsAsked].
  */
 object ReviewTagGroups {
     const val ENTITY_TYPE = "review_tag_groups"
@@ -54,13 +59,19 @@ object ReviewTagGroups {
     const val PHASE_BEFORE_AND_AFTER = "before_and_after"
     /** The phases this client knows; the server accepts exactly these. */
     val PHASES = listOf(PHASE_BEFORE, PHASE_BEFORE_AND_AFTER)
+    /** The card kinds a group may be limited to ([Group.cardKind]); the server accepts exactly these. */
+    val CARD_KINDS = listOf(ReviewKinds.KNOWLEDGE, ReviewKinds.PROJECT)
 
     /**
      * [scale]: the slider steps in order (each also in [tags]), or null for a group shown as chips.
      * [section]: the header the group shows under (trimmed, non-empty), or null for none.
      * [phase]: one of [PHASES], or null for a group asked only after the answer.
      * [extra]: fields of the stored group this client does not know, written back unchanged.
+     * [cardKind]: one of [CARD_KINDS], or null for a group asked on every card.
      */
+    /** A number row's range (review_tag_ranges_v1): any whole number from [min] to [max], recorded as "<number><unit>". */
+    data class Range(val min: Int, val max: Int, val unit: String = "")
+
     data class Group(
         val id: String,
         val name: String,
@@ -69,8 +80,19 @@ object ReviewTagGroups {
         val section: String? = null,
         val phase: String? = null,
         val extra: Map<String, JsonElement> = emptyMap(),
+        val cardKind: String? = null,
+        val range: Range? = null,
     ) {
+        /** Asked on a card of [kind] ([ReviewCard.reviewKind]); every group when [kind] is null. */
+        fun askedOn(kind: String?): Boolean = cardKind == null || kind == null || cardKind == kind
         val isScale: Boolean get() = scale != null
+        /**
+         * A group without steps or tags is a free-text row (4 Dec 2026, "Feedback from people"): the tag
+         * sheet shows a box for the group's note instead of a slider.
+         */
+        val isText: Boolean get() = scale == null && tags.isEmpty() && range == null && "range" !in extra
+        /** A number row (4 Dec 2026, Completion 0-100%): a slider over every whole number of [range]. */
+        val isRange: Boolean get() = range != null && scale == null
         /** Shown in the before panel, while the answer is still hidden. */
         val askedBefore: Boolean get() = phase == PHASE_BEFORE || phase == PHASE_BEFORE_AND_AFTER
         /** Shown in the tag sheet once the answer is shown (every group but the before-only ones). */
@@ -98,6 +120,14 @@ object ReviewTagGroups {
                         group.scale?.let { steps -> add("scale", JsonArray().apply { steps.forEach(::add) }) }
                         group.section?.let { addProperty("section", it) }
                         group.phase?.let { addProperty("phase", it) }
+                        group.cardKind?.let { addProperty("card_kind", it) }
+                        group.range?.let { range ->
+                            add("range", JsonObject().apply {
+                                addProperty("min", range.min)
+                                addProperty("max", range.max)
+                                if (range.unit.isNotEmpty()) addProperty("unit", range.unit)
+                            })
+                        }
                         group.extra.forEach { (key, value) -> if (!has(key)) add(key, value.deepCopy()) }
                     })
                 }
@@ -115,6 +145,12 @@ object ReviewTagGroups {
 
         /** True when a group carries `phase` (also one this client does not know), which needs [PHASES_CAPABILITY]. */
         val usesPhases: Boolean get() = groups.any { it.phase != null || it.extra["phase"]?.isJsonNull == false }
+
+        /** True when a group carries `range` (also one this client does not read), which needs [RANGES_CAPABILITY]. */
+        val usesRanges: Boolean get() = groups.any { it.range != null || it.extra["range"]?.isJsonNull == false }
+
+        /** True when a group carries `card_kind` (also one this client does not know), which needs [CARD_KINDS_CAPABILITY]. */
+        val usesCardKinds: Boolean get() = groups.any { it.cardKind != null || it.extra["card_kind"]?.isJsonNull == false }
     }
 
     /** Why an edit cannot be made; the record would no longer be valid. */
@@ -163,6 +199,21 @@ object ReviewTagGroups {
     const val SECTIONS_CAPABILITY = "review_tag_sections_v1"
     /** The server capability for groups with `phase`; older servers refuse the field. */
     const val PHASES_CAPABILITY = "review_tag_phases_v1"
+    /** The server capability for groups with `card_kind`; older servers refuse the field. */
+    const val CARD_KINDS_CAPABILITY = "review_tag_card_kinds_v1"
+    /** The server capability for groups with `range` (number rows); older servers refuse the field. */
+    const val RANGES_CAPABILITY = "review_tag_ranges_v1"
+
+    /** The tag a number row records for [value]: "37%" for 37 with unit "%". */
+    fun rangeTag(group: Group, value: Int): String = "$value${group.range?.unit.orEmpty()}"
+
+    /** The number [tag] stands for in the number row [group], or null when it is no value of it. */
+    fun rangeValue(group: Group, tag: String): Int? {
+        val range = group.range?.takeIf { group.isRange } ?: return null
+        if (!tag.endsWith(range.unit)) return null
+        val value = tag.dropLast(range.unit.length).toIntOrNull() ?: return null
+        return value.takeIf { it in range.min..range.max && rangeTag(group, it) == tag }
+    }
     private val KNOWN_LAYOUT_FIELDS = setOf("layout_id", "schema_version", "groups", "updated_at", "origin_id")
     private val KNOWN_GROUP_FIELDS = setOf("group_id", "name", "tags", "scale", "section")
 
@@ -219,6 +270,8 @@ object ReviewTagGroups {
         val groups = payload.getAsJsonArray("groups").map { element ->
             val group = element.asJsonObject
             val phase = phaseOf(group.get("phase"))
+            val cardKind = cardKindOf(group.get("card_kind"))
+            val range = rangeOf(group.get("range")).takeIf { group.get("scale")?.isJsonNull != false }
             Group(
                 id = group.get("group_id").asString,
                 name = group.get("name").asString.trim(),
@@ -226,8 +279,11 @@ object ReviewTagGroups {
                 scale = group.get("scale")?.takeUnless { it.isJsonNull }?.asJsonArray?.map { it.asString },
                 section = sectionOf(group.get("section")),
                 phase = phase,
-                // A phase this client does not know stays as it was.
-                extra = extraFields(group, if (phase != null) KNOWN_GROUP_FIELDS + "phase" else KNOWN_GROUP_FIELDS),
+                // A phase or card kind this client does not know stays as it was.
+                extra = extraFields(group, KNOWN_GROUP_FIELDS + listOfNotNull("phase".takeIf { phase != null }, "card_kind".takeIf { cardKind != null },
+                    "range".takeIf { range != null })),
+                cardKind = cardKind,
+                range = range,
             )
         }
         require(problemOf(groups) == null)
@@ -242,6 +298,19 @@ object ReviewTagGroups {
     /** A known phase ([PHASES]); anything else is not this client's to read. */
     private fun phaseOf(value: JsonElement?): String? =
         value?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.takeIf { it in PHASES }
+
+    /** A range this client can show: whole min below max (at most 10000 apart), a short unit; else null. */
+    private fun rangeOf(value: JsonElement?): Range? = runCatching {
+        val range = value?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        val min = range.get("min").asJsonPrimitive.takeIf { it.isNumber && it.asDouble % 1.0 == 0.0 }?.asInt ?: return null
+        val max = range.get("max").asJsonPrimitive.takeIf { it.isNumber && it.asDouble % 1.0 == 0.0 }?.asInt ?: return null
+        val unit = range.get("unit")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
+        Range(min, max, unit).takeIf { max > min && max - min <= 10_000 && unit.length <= 8 }
+    }.getOrNull()
+
+    /** A known card kind ([CARD_KINDS]); anything else is not this client's to read. */
+    private fun cardKindOf(value: JsonElement?): String? =
+        value?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.takeIf { it in CARD_KINDS }
 
     private fun extraFields(json: JsonObject, known: Set<String>): Map<String, JsonElement> =
         json.entrySet().filter { it.key !in known }.associate { it.key to it.value.deepCopy() }
@@ -264,6 +333,8 @@ object ReviewTagGroups {
                 if (section.length > MAX_SECTION_LENGTH) return Problem.SECTION_TOO_LONG
             }
             if (group.phase != null && group.phase !in PHASES) return Problem.INVALID
+            if (group.cardKind != null && group.cardKind !in CARD_KINDS) return Problem.INVALID
+            group.range?.let { range -> if (group.scale != null || range.max <= range.min) return Problem.INVALID }
         }
         if (groups.sumOf { it.tags.size } > MAX_TAGS) return Problem.TOO_MANY_TAGS
         return null
@@ -404,6 +475,9 @@ object ReviewTagGroups {
     fun layout(): Layout? = load().layout
 
     fun groups(): List<Group> = layout()?.groups.orEmpty()
+
+    /** The groups to show and record on a card of [kind]. Layout edits work on [groups]. */
+    fun groupsAsked(kind: String): List<Group> = groups().filter { it.askedOn(kind) }
 
     /** True while a local edit has not reached the server (or been overtaken by a later one). */
     fun pending(): Boolean = load().pending

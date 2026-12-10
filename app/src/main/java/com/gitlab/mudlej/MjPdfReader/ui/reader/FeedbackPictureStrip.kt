@@ -33,7 +33,8 @@ import kotlinx.coroutines.withContext
 /**
  * A comment's pictures in its editor (document-feedback.md §12): a thumbnail each, oldest first; a tap
  * opens it full screen and the cross removes it. Add picture asks [onAddPicture] (the camera or the
- * gallery), which hands the new pictures to [adding] and [added]; at most [DocumentFeedback.MAX_PICTURES].
+ * gallery) and Glasses [onGlassesPicture] (the smart glasses' camera), which hand the new pictures to
+ * [adding] and [added]; at most [DocumentFeedback.MAX_PICTURES].
  * A picture made on another device is fetched from Fedora when it is shown and is a placeholder until
  * it is here.
  */
@@ -44,6 +45,8 @@ internal class FeedbackPictureStrip(
     /** Add and remove: false shows the pictures only. */
     private val editable: Boolean,
     private val onAddPicture: (FeedbackPictureStrip) -> Unit,
+    /** Glasses: a picture taken with the smart glasses; null hides the button (their camera is not set up). */
+    private val onGlassesPicture: ((FeedbackPictureStrip) -> Unit)? = null,
 ) {
     private val list = initial.toMutableList()
     /** The pictures as they stand in the editor, oldest first. */
@@ -67,6 +70,13 @@ internal class FeedbackPictureStrip(
                 return@setOnClickListener
             }
             onAddPicture(this)
+        }
+        binding.feedbackGlassesPicture.setOnClickListener {
+            if (room <= 0) {
+                toast(activity.getString(R.string.feedback_picture_full, DocumentFeedback.MAX_PICTURES))
+                return@setOnClickListener
+            }
+            onGlassesPicture?.invoke(this)
         }
         render()
     }
@@ -92,6 +102,8 @@ internal class FeedbackPictureStrip(
         binding.feedbackAddPicture.visibility = if (editable) View.VISIBLE else View.GONE
         binding.feedbackAddPicture.isEnabled = room > 0
         binding.feedbackAddPicture.setText(if (inProgress > 0) R.string.feedback_picture_adding else R.string.feedback_picture_add)
+        binding.feedbackGlassesPicture.visibility = if (editable && onGlassesPicture != null) View.VISIBLE else View.GONE
+        binding.feedbackGlassesPicture.isEnabled = room > 0 && inProgress == 0
         val density = activity.resources.displayMetrics.density
         val size = (THUMBNAIL_DP * density).toInt()
         list.forEachIndexed { index, picture -> row.addView(thumbnail(picture, index, size, density)) }

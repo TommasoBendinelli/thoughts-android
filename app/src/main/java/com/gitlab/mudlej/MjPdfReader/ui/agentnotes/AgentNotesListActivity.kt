@@ -42,7 +42,9 @@ import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteSelection
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteUnseen
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotes
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotesHttpException
+import com.gitlab.mudlej.MjPdfReader.data.agentnotes.agentNoteListMissesArrival
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.agentNoteSampleSize
+import com.gitlab.mudlej.MjPdfReader.data.agentnotes.agentNotesDeletedElsewhere
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.mergeAgentNotes
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.unseenListedNotes
 import com.gitlab.mudlej.MjPdfReader.databinding.ActivityAgentNotesListBinding
@@ -91,6 +93,8 @@ class AgentNotesListActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Opened over a document (its tab's reader): that tab brought forward closes it ([closeOverDocument]).
+        if (!isTaskRoot) overDocument.getOrPut(taskId) { mutableListOf() } += java.lang.ref.WeakReference(this)
         binding = ActivityAgentNotesListBinding.inflate(layoutInflater)
         setContentView(binding.root)
         // Android 15+ draws the app under the status and navigation bars: keep the title bar and list clear of them.
@@ -111,9 +115,13 @@ class AgentNotesListActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 AgentNoteUnseen.ids.collect { ids ->
+                    val before = unseen
                     unseen = ids
                     adapter.setUnseen(ids)
                     updateMarkAll()
+                    // A note that arrives while the list is open (the one saying a new study session runs) is
+                    // listed at once, not only after leaving and coming back.
+                    if (agentNoteListMissesArrival(before, ids, entries.map { it.note.noteId }.toSet())) load()
                 }
             }
         }
@@ -201,25 +209,26 @@ class AgentNotesListActivity : AppCompatActivity() {
                     .getOrNull()
             }
             val merging = SystemClock.elapsedRealtime()
+            var gone = emptyList<String>()
             val merged = withContext(Dispatchers.IO) {
                 server?.forEach { store.updateNote(it) }
                 val notes = store.notes()
                 val replies = store.repliesByNote()
                 val complete = server != null && server.size < LIST_LIMIT
-                if (complete) {
-                    // Deleted on another device: forget the cached copy (unless a reply still waits).
-                    val listed = server.map { it.noteId }.toSet()
-                    // A mark's note is never listed by the server: it stays for its mark's popup.
-                    notes.filter { filter.matches(it) && !it.isOverlayMark && it.noteId !in listed &&
-                        replies[it.noteId].orEmpty().none { r -> r.pending } }
-                        .forEach { store.deleteNote(it.noteId) }
+                if (server != null) {
+                    // Deleted on another device, or replaced by the agent's corrected note: forget the cached
+                    // copy (unless a reply still waits). A mark's note is never listed by the server: it stays.
+                    gone = agentNotesDeletedElsewhere(notes, server, replies, filter, complete)
+                    gone.forEach { store.deleteNote(it) }
+                }
+                if (complete && filter.documentId == null && filter.reviewCardId == null) {
                     // A deleted note's dot goes with it.
-                    if (filter.documentId == null && filter.reviewCardId == null) {
-                        AgentNoteUnseen.keepOnly(this@AgentNotesListActivity, listed + store.notes().map { it.noteId })
-                    }
+                    AgentNoteUnseen.keepOnly(this@AgentNotesListActivity, server.orEmpty().map { it.noteId }.toSet() +
+                        store.notes().map { it.noteId })
                 }
                 mergeAgentNotes(notes, server, replies, filter, complete)
             }
+            markRead(gone)
             show(merged, offline = server == null, loading = false)
             Log.i(AgentNotes.TAG, "agent-notes merged list notes=${merged.size} ms=${SystemClock.elapsedRealtime() - merging}")
             // Notes this phone never stored (delivered elsewhere): fetch their images for thumbnails.
@@ -519,7 +528,30 @@ class AgentNotesListActivity : AppCompatActivity() {
         }
     }
 
+    override fun onDestroy() {
+        overDocument[taskId]?.let { lists ->
+            lists.removeAll { it.get() == null || it.get() === this }
+            if (lists.isEmpty()) overDocument.remove(taskId)
+        }
+        super.onDestroy()
+    }
+
     companion object {
+        /** The lists open over a tab's document, by the tab's task id (main thread only). */
+        private val overDocument = mutableMapOf<Int, MutableList<java.lang.ref.WeakReference<AgentNotesListActivity>>>()
+
+        /**
+         * The tab [taskId] is brought forward to show its document (its tab tapped, Back on a note, the
+         * viewer button): a list opened over that document closes first, so the document shows and not the
+         * list (tapping the PDF's tab on a note opened from the list showed the list).
+         * Back from a note opened from the list still leads to the list. Main thread.
+         */
+        fun closeOverDocument(taskId: Int) {
+            overDocument.remove(taskId)?.forEach { reference ->
+                reference.get()?.takeIf { !it.isFinishing && !it.isTaskRoot }?.finish()
+            }
+        }
+
         const val EXTRA_REVIEW_CARD_ID = "agent_notes_review_card_id"
         const val EXTRA_DOCUMENT_ID = "agent_notes_document_id"
         const val EXTRA_SUBTITLE = "agent_notes_subtitle"

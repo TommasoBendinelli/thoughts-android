@@ -77,6 +77,8 @@ class LivePageView(context: Context, private val address: LivePageAddress, priva
         fun onStopped()
         fun onDownloadRefused()
         fun onPageLoaded(url: String)
+        /** The title the page reports (a WebView reports the address while a page has none). */
+        fun onTitle(title: String?) = Unit
     }
 
     /** The reader's own items in the selection's toolbar (html-live-pages.md §2.1). */
@@ -133,6 +135,9 @@ class LivePageView(context: Context, private val address: LivePageAddress, priva
         setDownloadListener { _, _, _, _, _ -> refusedRequests++; events.onDownloadRefused() }
         webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+            override fun onReceivedTitle(view: WebView, title: String?) {
+                if (!destroyed) events.onTitle(title)
+            }
             override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) {
                 callback?.invoke(origin, false, false)
             }

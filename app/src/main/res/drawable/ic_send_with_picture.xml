@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written for Thoughts. License is GPLv3. Send with a picture (the camera button sends the note too, not only takes a picture): Material
+     "photo_camera" with Material "send" (Apache-2.0) at its corner, the camera cut round the arrow. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:tint="?attr/colorControlNormal"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group>
+        <!-- The whole icon less a band round the arrow (wound the other way, so it is a hole). -->
+        <clip-path android:pathData="M0,0H24V24H0Z M10.9,11.7L10.9,26L27,19.1Z" />
+        <group
+            android:scaleX="0.74"
+            android:scaleY="0.74"
+            android:translateX="-0.4"
+            android:translateY="0.2">
+            <path
+                android:fillColor="@android:color/white"
+                android:pathData="M12,12m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0" />
+            <path
+                android:fillColor="@android:color/white"
+                android:pathData="M9,2L7.17,4H4c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6c0,-1.1 -0.9,-2 -2,-2h-3.17L15,2H9zM12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5z" />
+        </group>
+    </group>
+    <group
+        android:scaleX="0.55"
+        android:scaleY="0.55"
+        android:translateX="11.09"
+        android:translateY="12.25">
+        <path
+            android:fillColor="@android:color/white"
+            android:pathData="M2.01,21L23,12 2.01,3 2,10l15,2 -15,2z" />
+    </group>
+</vector>

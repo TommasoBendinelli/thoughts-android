@@ -612,7 +612,7 @@ internal class HtmlAttachmentReaderController(
     private fun feedbackTarget(): LivePageFeedbackTarget? =
         shown?.let { LivePageFeedbackTarget.of(it.attachment.path, it.attachment.sha256, it.owner) }?.takeIf { it.valid }
 
-    /** Whether Like, Dislike, Question… and Comment… are offered: the page belongs to a document, no review shows. */
+    /** Whether Like, Dislike and Comment… are offered (Question… went with agent notes, 8 Dec 2026): the page belongs to a document, no review shows. */
     fun canGiveFeedback(): Boolean = review == null && feedbackTarget() != null
 
     private val selectionMenu = object : HtmlEditionView.SelectionMenu {
@@ -622,7 +622,6 @@ internal class HtmlAttachmentReaderController(
             if (canGiveFeedback()) {
                 menu.addSelectionAction(activity, ITEM_FEEDBACK, order++, R.string.review_feedback_title, R.drawable.ic_feedback_thumbs,
                     ownColours = true)
-                menu.addSelectionAction(activity, ITEM_QUESTION, order++, R.string.review_feedback_question, R.drawable.ic_feedback_question)
                 menu.addSelectionAction(activity, ITEM_COMMENT, order++, R.string.review_feedback_comment, R.drawable.ic_feedback_comment)
             }
             menu.addSelectionAction(activity, ITEM_COPY, order++, R.string.copy, R.drawable.ic_copy)
@@ -637,7 +636,6 @@ internal class HtmlAttachmentReaderController(
                 ITEM_COPY -> copySelection()
                 ITEM_CARD -> withSelection(::startCard)
                 ITEM_FEEDBACK -> giveFeedback(LivePageFeedbackAction.FEEDBACK)
-                ITEM_QUESTION -> giveFeedback(LivePageFeedbackAction.QUESTION)
                 ITEM_COMMENT -> giveFeedback(LivePageFeedbackAction.COMMENT)
                 else -> return false
             }
@@ -731,7 +729,6 @@ internal class HtmlAttachmentReaderController(
         private const val ITEM_COPY = 201
         private const val ITEM_CARD = 202
         private const val ITEM_FEEDBACK = 203
-        private const val ITEM_QUESTION = 205
         private const val ITEM_COMMENT = 206
         private const val RETRY_MS = 300L
         /** How long a page may take to render the answer before it counts as not found. */

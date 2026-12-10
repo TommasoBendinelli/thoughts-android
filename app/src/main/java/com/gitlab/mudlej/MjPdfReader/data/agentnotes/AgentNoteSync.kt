@@ -123,9 +123,22 @@ class AgentNoteSync(
             }
             AgentNoteReplyPhotoUpload(bytes, mediaType, reply.photoCapture)
         }
+        val more = reply.morePhotos.mapIndexed { index, meta ->
+            val bytes = store.replyPhotoFile(reply.replyId, index + 1).takeIf { it.isFile }?.readBytes()
+            if (bytes == null) {
+                store.markReplyFailed(reply.replyId, "photo missing", permanent = true)
+                return null
+            }
+            AgentNoteReplyPhotoUpload(bytes, meta.mediaType, meta.capture)
+        }
         return try {
             // The choice it was written with, not the one made since.
-            val server = api.postReply(reply.noteId, reply.replyId, image, reply.mediaType, strokes, reply.message, photo, reply.sources)
+            val server = if (more.isEmpty()) {
+                api.postReply(reply.noteId, reply.replyId, image, reply.mediaType, strokes, reply.message, photo, reply.sources)
+            } else {
+                api.postReplyWithPhotos(reply.noteId, reply.replyId, image, reply.mediaType, strokes, reply.message,
+                    listOfNotNull(photo) + more, reply.sources)
+            }
             store.markReplySent(reply.replyId, server)
             refreshNoteAfterReply(reply.noteId)
             server
@@ -215,6 +228,14 @@ fun agentNoteArrival(notes: List<AgentNote>, appOpen: Boolean, shownNoteId: Stri
     val fresh = notes.filter { it.noteId != shownNoteId && !it.isPhonePage }
     return AgentNoteArrival(fresh, if (appOpen) emptyList() else fresh)
 }
+
+/**
+ * The notes that [notes] replace ([AgentNote.replacesNoteId]: the agent corrected them and deleted them on the
+ * server), so the phone drops their copies, notifications and dots on arrival. A note the user answered
+ * ([answered]) or is looking at ([shownNoteId]) stays; the list drops it once the server no longer lists it.
+ */
+fun agentNotesReplacedOnArrival(notes: List<AgentNote>, shownNoteId: String?, answered: (String) -> Boolean): List<String> =
+    notes.mapNotNull { it.replacesNoteId }.distinct().filter { it != shownNoteId && !answered(it) }
 
 /** A draft in progress: the strokes plus the comment and tool, so it survives process death. */
 data class AgentNoteDraft(

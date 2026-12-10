@@ -287,6 +287,49 @@ class ReviewTagSheetInstrumentedTest {
         }
     }
 
+    /**
+     * A project card's sheet (7 Dec 2026): the Progress header (the line since its last answer, the
+     * diary in a box of its own) above the rows; "What I think now", a free-text row asked after the
+     * answer, asks what the user thinks having seen it. A knowledge card's sheet has no header.
+     */
+    @Test fun aProjectCardsSheetShowsItsProgressAndDiaryAboveTheRows() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            var sheet: android.app.Dialog? = null
+            val diary = android.text.SpannableStringBuilder("Fri 4 Dec 2026\nCompletion 40% (+30)\nFeedback from people: A colleague liked the pilot\n" +
+                "What I think now: Going well\n\nFri 27 Nov 2026\nCompletion 10%\nGoal: Ship the first version\nNote: Slow start")
+            val progress = ReviewProgressHeader("Since 4 Dec (3 days ago): Completion 40% → 57% (+17).", diary)
+            scenario.onActivity { activity ->
+                sheet = createReviewTagSheet(activity, emptyList(), emptyList(), "test", ReviewAnswerDraft("card"), emptyMap(), emptyList(),
+                    onTagCreated = {}, cardKind = "project", progress = progress) {}.also { it.show() }
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                val shown = checkNotNull(sheet)
+                assertTrue(shown.findViewById<View>(R.id.reviewTagSheetProgress).isShown)
+                assertEquals("Progress", shown.findViewById<TextView>(R.id.reviewTagSheetProgressTitle).text.toString())
+                assertEquals(progress.line.toString(), shown.findViewById<TextView>(R.id.reviewTagSheetProgressLine).text.toString())
+                assertTrue(shown.findViewById<TextView>(R.id.reviewTagSheetDiary).text.contains("A colleague liked the pilot"))
+                assertTrue(shown.findViewById<View>(R.id.reviewTagSheetDiaryScroll).isShown)
+            }
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p /data/local/tmp/review-project-progress.png").close()
+            android.os.SystemClock.sleep(1500)
+            scenario.onActivity { checkNotNull(sheet).dismiss() }
+            instrumentation.waitForIdleSync()
+            // A knowledge card: no header.
+            scenario.onActivity { activity ->
+                sheet = createReviewTagSheet(activity, emptyList(), emptyList(), "test", ReviewAnswerDraft("card 2"), emptyMap(), emptyList(),
+                    onTagCreated = {}) {}.also { it.show() }
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                assertFalse(checkNotNull(sheet).findViewById<View>(R.id.reviewTagSheetProgress).isShown)
+                checkNotNull(sheet).dismiss()
+            }
+            instrumentation.waitForIdleSync()
+        }
+    }
+
     @Test fun theAnswerNoteIsAtTheEndAndRecordedUnderNote() {
         ReviewTagGroups.edit(ReviewTagGroups.Edit.AddGroup("Recall", "Recalled", id = "g1"), "test")
         ReviewTagGroups.edit(ReviewTagGroups.Edit.SetScale("g1", listOf("Forgot", "Recalled")), "test")

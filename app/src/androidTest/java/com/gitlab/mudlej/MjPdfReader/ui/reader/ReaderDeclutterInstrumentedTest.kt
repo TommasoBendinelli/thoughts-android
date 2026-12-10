@@ -182,8 +182,8 @@ class ReaderDeclutterInstrumentedTest {
                     assertTrue(binding.textSelectionFeedbackButton.isShown)
                     // In a card's answer the Feedback editor has its own text: no Comment… (28 Nov 2026).
                     assertEquals(View.GONE, binding.textSelectionFeedbackCommentButton.visibility)
-                    // Question… asks about the document (card feedback has no questions).
-                    assertTrue(binding.textSelectionFeedbackQuestionButton.isShown)
+                    // Open in Agent Notes took Question…'s place (8 Dec 2026, as on the Mac).
+                    assertTrue(binding.textSelectionAgentNoteButton.isShown)
                     assertTrue(binding.textSelectionCopyButton.isShown)
                     listOf(binding.textSelectionStrikethroughButton, binding.textSelectionShareButton, binding.textSelectionNoteButton,
                         binding.textSelectionReadAloudButton).forEach { assertEquals(View.GONE, it.visibility) }

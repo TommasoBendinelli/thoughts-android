@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.appcompat.widget.PopupMenu
@@ -20,6 +21,7 @@ import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.doOnLayout
+import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
@@ -186,6 +188,9 @@ internal class ReadingOverlaysSheetController(
     private var settledState = BottomSheetBehavior.STATE_HALF_EXPANDED
     private var reopenAfterLoad = false
     private var syncPosted = false
+    /** What the user wrote into the request's box, kept while the tab is closed, and the document it was written on. */
+    private var requirement = ""
+    private var requirementDocument: Pair<String, String>? = null
     private val host get() = binding.commentSheetHost
 
     val isShowing: Boolean get() = sheet != null
@@ -226,6 +231,7 @@ internal class ReadingOverlaysSheetController(
         content.readingOverlaysList.layoutManager = LinearLayoutManager(activity)
         content.readingOverlaysList.adapter = adapter
         content.readingOverlaysClose.setOnClickListener { dismiss() }
+        bindRequirement(content)
         bindRequest(content)
         content.readingOverlaysResize.setOnClickListener {
             bottomSheet.state = if (bottomSheet.state == BottomSheetBehavior.STATE_EXPANDED) BottomSheetBehavior.STATE_HALF_EXPANDED
@@ -282,10 +288,25 @@ internal class ReadingOverlaysSheetController(
     /** The kind of request picked last (remembered on this phone). */
     private fun requestKind(): ReadingOverlayRequests.Kind = ReadingOverlayRequests.fromKey(preferences.getString(REQUEST_KIND, null))
 
-    /** The request row: the kind it is for (a drop-down of four) and Copy request. */
+    /** The box under the request row, with what was written on this document before (another document's text goes). */
+    private fun bindRequirement(content: PdfReadingOverlaysSheetBinding) {
+        val document = requestDocument()?.let { it.filename to it.documentId }
+        if (document != requirementDocument) {
+            if (requirementDocument != null) requirement = ""
+            requirementDocument = document
+        }
+        content.readingOverlaysRequestRequirement.setText(requirement)
+        content.readingOverlaysRequestRequirement.doAfterTextChanged { requirement = it?.toString().orEmpty() }
+    }
+
+    /** The request row: the kind it is for (a drop-down of four) and Copy request; the box's hint follows the kind. */
     private fun bindRequest(content: PdfReadingOverlaysSheetBinding) {
         val kind = requestKind()
         val label = activity.getString(kind.label)
+        content.readingOverlaysRequestRequirement.setHint(
+            if (kind == ReadingOverlayRequests.Kind.QUESTION) R.string.reading_overlay_request_question_placeholder
+            else R.string.reading_overlay_request_requirement_placeholder,
+        )
         content.readingOverlaysRequestKind.text = label
         content.readingOverlaysRequestKind.contentDescription = activity.getString(R.string.reading_overlay_request_kind_title) + ": " + label
         TooltipCompat.setTooltipText(content.readingOverlaysRequestKind, activity.getString(kind.description))
@@ -306,9 +327,9 @@ internal class ReadingOverlaysSheetController(
         content.readingOverlaysRequestCopy.setOnClickListener { copyRequest() }
     }
 
-    /** Puts the request of the kind picked, for the open document, on the clipboard. */
+    /** Puts the request of the kind picked, for the open document, with what the box says, on the clipboard. */
     private fun copyRequest() {
-        val text = requestDocument()?.let { ReadingOverlayRequests.text(requestKind(), it) }
+        val text = requestDocument()?.let { ReadingOverlayRequests.text(requestKind(), it, requirement) }
         if (text == null) {
             Toast.makeText(activity, R.string.reading_overlay_request_unavailable, Toast.LENGTH_LONG).show()
             return
@@ -426,6 +447,10 @@ internal class ReadingOverlaysSheetController(
 
     fun dismiss(): Boolean {
         val frame = container ?: return false
+        // Closed while writing into the box: the keyboard goes with it.
+        sheet?.readingOverlaysRequestRequirement?.takeIf { it.hasFocus() }?.let { box ->
+            activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(box.windowToken, 0)
+        }
         overlays()?.let { if (it.onChanged != null) it.onChanged = null }
         sheet?.readingOverlaysList?.adapter = null
         sheet = null
@@ -442,6 +467,7 @@ internal class ReadingOverlaysSheetController(
     fun saveState(bundle: Bundle) {
         bundle.putBoolean("reading_overlays_sheet_open", sheet != null || reopenAfterLoad)
         bundle.putInt("reading_overlays_sheet_position", settledState)
+        bundle.putString("reading_overlays_request_requirement", requirement)
     }
 
     fun restoreState(bundle: Bundle) {
@@ -451,6 +477,8 @@ internal class ReadingOverlaysSheetController(
             BottomSheetBehavior.STATE_HALF_EXPANDED
         }
         reopenAfterLoad = bundle.getBoolean("reading_overlays_sheet_open")
+        requirement = bundle.getString("reading_overlays_request_requirement").orEmpty()
+        requirementDocument = null
     }
 
     fun onDocumentLoaded() {

@@ -71,11 +71,37 @@ class AgentNoteSyncTest {
             return postReply(noteId, replyId, imageBytes, mediaType, strokesJson, message, photo).copy(sources = sources)
         }
 
+        /** The photos of each reply posted with several. */
+        val photoLists = mutableMapOf<String, List<AgentNoteReplyPhotoUpload>>()
+
+        override fun postReplyWithPhotos(
+            noteId: String, replyId: String, imageBytes: ByteArray, mediaType: String, strokesJson: String?, message: String?,
+            photos: List<AgentNoteReplyPhotoUpload>, sources: String?,
+        ): AgentNoteReply {
+            postFailure?.invoke(replyId)?.let { throw it }
+            photoLists[replyId] = photos
+            posted += replyId
+            return AgentNoteReply(replyId = replyId, noteId = noteId, sequence = posted.size.toLong(), message = message)
+        }
+
         override fun delete(noteId: String) = Unit
     }
 
     private fun note(id: String, sequence: Long, deleted: Boolean = false) =
         AgentNote(noteId = id, sequence = sequence, title = "Note $id", deleted = deleted)
+
+    @Test fun aCorrectedNoteDropsTheNoteItReplaces() {
+        val origin = JsonObject().apply { addProperty("replaces_note_id", "old") }
+        val corrected = note("new", 2).copy(origin = origin)
+        val itself = note("self", 3).copy(origin = JsonObject().apply { addProperty("replaces_note_id", "self") })
+        assertEquals("old", corrected.replacesNoteId)
+        assertNull(itself.replacesNoteId)
+        assertNull(note("plain", 4).replacesNoteId)
+        assertEquals(listOf("old"), agentNotesReplacedOnArrival(listOf(corrected, itself, note("plain", 4)), null) { false })
+        // The user answered it, or is looking at it: it stays.
+        assertEquals(emptyList<String>(), agentNotesReplacedOnArrival(listOf(corrected), null) { it == "old" })
+        assertEquals(emptyList<String>(), agentNotesReplacedOnArrival(listOf(corrected), "old") { false })
+    }
 
     private val store by lazy { AgentNoteStore.under(folder.root) }
     private val api = FakeApi()
@@ -250,6 +276,32 @@ class AgentNoteSyncTest {
         // Its picture gone from disk: the reply is not sent without it.
         store.queueReply(withPicture.copy(replyId = "r2"), byteArrayOf(1), null, photo)
         store.replyPhotoFile("r2").delete()
+        assertEquals(0, sync.flushOutbox())
+        assertTrue(store.reply("r2")!!.rejected)
+        assertEquals(listOf("r1"), api.posted)
+    }
+
+    /** The message box's pictures sent apart: kept with the outbox, sent in order, never without one of them. */
+    @Test fun aReplyWithSeveralPhotosIsSentWithAllOfThemInOrder() {
+        val photos = listOf(byteArrayOf(1, 1), byteArrayOf(2, 2, 2), byteArrayOf(3))
+        val reply = LocalAgentNoteReply(
+            replyId = "r1", noteId = "a", createdAtMillis = 1, mediaType = "image/png", imageWidth = 1, imageHeight = 1,
+            strokeCount = 0, message = "Three pictures", sent = false,
+            photoMediaType = "image/jpeg", photoCapture = "PHONE_1",
+            morePhotos = listOf(AgentNoteReplyPhotoMeta("image/jpeg", null), AgentNoteReplyPhotoMeta("image/png", "IMG_3")),
+        )
+        store.queueReply(reply, byteArrayOf(9), null, photos[0], photos.drop(1))
+        // Kept across restarts with the outbox.
+        assertEquals(reply.morePhotos, AgentNoteStore.under(folder.root).reply("r1")?.morePhotos)
+        assertEquals(1, sync.flushOutbox())
+        val sent = api.photoLists.getValue("r1")
+        assertEquals(listOf("PHONE_1", null, "IMG_3"), sent.map { it.capture })
+        assertEquals(listOf("image/jpeg", "image/jpeg", "image/png"), sent.map { it.mediaType })
+        sent.forEachIndexed { index, photo -> assertArrayEquals(photos[index], photo.bytes) }
+
+        // One of its pictures gone from disk: the reply is not sent without it.
+        store.queueReply(reply.copy(replyId = "r2"), byteArrayOf(9), null, photos[0], photos.drop(1))
+        store.replyPhotoFile("r2", 2).delete()
         assertEquals(0, sync.flushOutbox())
         assertTrue(store.reply("r2")!!.rejected)
         assertEquals(listOf("r1"), api.posted)

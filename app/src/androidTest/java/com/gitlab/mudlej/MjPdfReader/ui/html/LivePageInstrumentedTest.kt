@@ -17,6 +17,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.gitlab.mudlej.MjPdfReader.BuildConfig
+import com.gitlab.mudlej.MjPdfReader.R
 import com.gitlab.mudlej.MjPdfReader.data.html.HtmlAttachmentFile
 import com.gitlab.mudlej.MjPdfReader.data.html.LivePageStub
 import com.gitlab.mudlej.MjPdfReader.data.render.PhoneRenderQueue
@@ -25,6 +26,9 @@ import com.gitlab.mudlej.MjPdfReader.databinding.ActivityMainBinding
 import com.gitlab.mudlej.MjPdfReader.testing.TestRunIdentity
 import com.gitlab.mudlej.MjPdfReader.ui.reader.HtmlAttachmentReaderController
 import com.gitlab.mudlej.MjPdfReader.ui.reader.MainActivity
+import com.gitlab.mudlej.MjPdfReader.ui.reader.isLivePageTab
+import com.gitlab.mudlej.MjPdfReader.ui.reader.livePageTabUri
+import com.google.android.material.tabs.TabLayout
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import java.io.File
@@ -59,7 +63,10 @@ import org.junit.runner.RunWith
  *   open (Reload) and are gone when it opens again;
  * - an http address outside the local and private networks is not loaded;
  * - from the reader, a snapshot (an embedded page) opens in the sealed viewer, a stub in the live
- *   page view, whose Cancel closes it.
+ *   page view, whose Cancel closes it;
+ * - a live page is a tab next to the reader's documents: titled by the page, with
+ *   the web page icon and no PDF items, listed by the reader from the task alone; tapping it brings
+ *   the page back as it was, the same address opens the same tab, and closing it removes its task.
  *
  * Screens are saved to /data/local/tmp/live-page-*.png.
  */
@@ -76,7 +83,8 @@ class LivePageInstrumentedTest {
         assertFalse("Unlock the test device before running the live page check",
             context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
         automation.serviceInfo = automation.serviceInfo.apply {
-            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
         }
         @Suppress("DEPRECATION")
         wake = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -125,13 +133,13 @@ class LivePageInstrumentedTest {
         screenshot("3-loaded")
 
         // While it is open, its cookie and localStorage stay (Reload).
-        clickButton("Reload")
+        clickDescription("Reload")
         val second = pages.awaitReport(2)
         assertTrue("cookie kept while open: ${pages.pageRequests.map { it.cookie }}", pages.pageRequests.last().cookie.contains("visit=seen"))
         assertEquals("kept", second["stored"])
 
         // Closed and opened again: no question (Open is remembered), and nothing was kept.
-        clickDescription("Close")
+        closeFromMenu()
         awaitGone("Live · $address")
         // onDestroy of the last live page empties its store.
         SystemClock.sleep(2_500)
@@ -140,7 +148,7 @@ class LivePageInstrumentedTest {
         assertNull("asked only once per origin", findText("from the network. Open it?"))
         assertEquals("cookie not kept after closing", "", pages.pageRequests.last().cookie)
         assertEquals("localStorage not kept after closing", "null", third["stored"])
-        clickDescription("Close")
+        closeFromMenu()
         awaitGone("Live · $address")
     }
 
@@ -152,7 +160,7 @@ class LivePageInstrumentedTest {
         // Nothing to agree to: nothing is loaded.
         assertNull(findText("from the network. Open it?"))
         screenshot("4-http-refused")
-        clickDescription("Close")
+        closeFromMenu()
         awaitGone("Live · $address")
     }
 
@@ -173,20 +181,8 @@ class LivePageInstrumentedTest {
         val liveFile = File(root, "live.html").apply { writeBytes(liveBytes) }
         val snapshotFile = File(root, "snapshot.html").apply { writeBytes(snapshotBytes) }
         try {
-            val document = PdfDocument()
-            try {
-                val page = document.startPage(PdfDocument.PageInfo.Builder(600, 800, 1).create())
-                page.canvas.drawText("Neutral notes", 45f, 65f, Paint().apply { textSize = 18f })
-                document.finishPage(page)
-                pdf.parentFile!!.mkdirs()
-                pdf.outputStream().use(document::writeTo)
-            } finally { document.close() }
-            val launch = Intent(context, MainActivity::class.java).apply {
-                action = Intent.ACTION_VIEW
-                setDataAndType(Uri.fromFile(pdf), "application/pdf")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            ActivityScenario.launch<MainActivity>(launch).use { scenario ->
+            writeNeutralPdf(pdf)
+            ActivityScenario.launch<MainActivity>(readerIntent(pdf)).use { scenario ->
                 lateinit var binding: ActivityMainBinding
                 lateinit var attachments: HtmlAttachmentReaderController
                 val opened = CopyOnWriteArrayList<Pair<String, String>>()
@@ -242,7 +238,154 @@ class LivePageInstrumentedTest {
         }
     }
 
+    // ---- As a tab ----------------------------------------------------------------------------------
+
+    @Test fun aLivePageIsATabNextToTheReadersDocuments() {
+        val stem = "live-tab-${UUID.randomUUID()}"
+        val pdf = File(PhoneRenderQueue.defaultCanonicalPdfDirectory(), "$stem.pdf")
+        val port = freePort()
+        val address = "http://127.0.0.1:$port/"
+        val tabUri = livePageTabUri(address)
+        val pages = PageServer(port).also { server = it }
+        try {
+            writeNeutralPdf(pdf)
+            ActivityScenario.launch<MainActivity>(readerIntent(pdf)).use { scenario ->
+                lateinit var tabs: TabLayout
+                scenario.onActivity { activity -> tabs = activity.findViewById(R.id.openDocumentTabs) }
+                fun awaitReader(message: String, condition: () -> Boolean) {
+                    val deadline = SystemClock.uptimeMillis() + 20_000
+                    var matched = false
+                    while (!matched && SystemClock.uptimeMillis() < deadline) {
+                        scenario.onActivity { matched = condition() }
+                        if (!matched) SystemClock.sleep(150)
+                    }
+                    if (!matched) fail(message)
+                }
+                fun readerTabTitles(): List<String> = (0 until tabs.tabCount).mapNotNull { index ->
+                    tabs.getTabAt(index)?.customView?.findViewById<android.widget.TextView>(R.id.openDocumentTabTitle)?.text?.toString()
+                }
+                // The PDF's tab is named after its file (the reader may name it with or without ".pdf").
+                awaitReader("the reader's tab") { readerTabTitles().any { stem in it } }
+                fun liveTab(): TabLayout.Tab = tabs.getTabAt(readerTabTitles().indexOf("Neutral curves"))!!
+
+                // A note's web link, titled by the link until the page reports its own title.
+                scenario.onActivity { activity ->
+                    activity.startActivity(requireNotNull(LivePageActivity.linkIntent(activity, address, "Neutral link")))
+                }
+                pages.awaitReport(1)
+                awaitText(address)
+                assertTrue("the live page runs in its own process", livePageProcessRunning())
+                // Its own window has the tabs: the PDF's and its own, titled by the page.
+                awaitTabTitles("the live page's tabs") { titles -> titles.any { stem in it } && "Neutral curves" in titles }
+                val pdfTab = tabTitles().first { stem in it }
+                // Thoughts' process sees the page's task: its address and the page's title, no bridge.
+                val task = awaitLiveTasks(tabUri) { it.size == 1 }.single()
+                assertEquals(LivePageActivity::class.java.name, task.baseActivity?.className)
+                assertEquals("Neutral curves", task.taskDescription?.label)
+                screenshot("6-tab")
+
+                // The reader's menu grid: Open in browser, Reload, Close; nothing of a PDF.
+                clickDescription(context.getString(R.string.actions))
+                awaitText(context.getString(R.string.html_attachment_open_in_browser))
+                awaitText(context.getString(R.string.close))
+                assertNotNull(nodes().firstOrNull { it.text?.toString() == context.getString(R.string.live_page_reload) })
+                assertNull(findText(context.getString(R.string.copy_document_for_agent)))
+                screenshot("7-tab-menu")
+                automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                awaitGone(context.getString(R.string.html_attachment_open_in_browser))
+
+                // The PDF's tab: the reader, whose tabs list the page, with the web page icon.
+                clickTabTitled(pdfTab)
+                awaitReader("the reader lists the live page") { "Neutral curves" in readerTabTitles() }
+                scenario.onActivity {
+                    val title = liveTab().customView!!.findViewById<android.widget.TextView>(R.id.openDocumentTabTitle)
+                    assertNotNull("the web page icon", title.compoundDrawablesRelative[0])
+                    assertTrue("the reader's own tab is selected", stem in readerTabTitles()[tabs.selectedTabPosition])
+                }
+                screenshot("8-reader-tabs")
+                // Its tab menu has no PDF items.
+                scenario.onActivity { liveTab().view.performLongClick() }
+                awaitText(context.getString(R.string.copy_document_tab_name))
+                assertNull(findText(context.getString(R.string.copy_document_for_agent)))
+                automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                awaitGone(context.getString(R.string.copy_document_tab_name))
+
+                // Tapping its tab brings the page back as it was (not loaded again).
+                scenario.onActivity { liveTab().select() }
+                awaitText(address)
+                awaitTabTitles("the live page in front") { "Neutral curves" in it }
+                // The same address again (another passage): the same tab, the page not loaded again.
+                context.startActivity(requireNotNull(LivePageActivity.linkIntent(context, "$address#:~:text=Loss", "Neutral link")))
+                SystemClock.sleep(1_500)
+                assertEquals(1, awaitLiveTasks(tabUri) { true }.size)
+                assertEquals("brought back, not loaded again", 1, pages.pageRequests.size)
+
+                // Closing its tab removes its task; the reader's tab is shown and lists it no more.
+                clickDescription(context.getString(R.string.close_document_tab_named, "Neutral curves"))
+                awaitLiveTasks(tabUri) { it.isEmpty() }
+                awaitReader("the reader without the page") { readerTabTitles().let { "Neutral curves" !in it && it.any { title -> stem in title } } }
+            }
+        } finally {
+            pdf.delete()
+        }
+    }
+
     // ---- Helpers ------------------------------------------------------------------------------
+
+    private fun writeNeutralPdf(pdf: File) {
+        val document = PdfDocument()
+        try {
+            val page = document.startPage(PdfDocument.PageInfo.Builder(600, 800, 1).create())
+            page.canvas.drawText("Neutral notes", 45f, 65f, Paint().apply { textSize = 18f })
+            document.finishPage(page)
+            pdf.parentFile!!.mkdirs()
+            pdf.outputStream().use(document::writeTo)
+        } finally { document.close() }
+    }
+
+    private fun readerIntent(pdf: File) = Intent(context, MainActivity::class.java).apply {
+        action = Intent.ACTION_VIEW
+        setDataAndType(Uri.fromFile(pdf), "application/pdf")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    /** The app's tasks of the live page at [tabUri], as Thoughts' tabs read them, once [until] holds. */
+    private fun awaitLiveTasks(tabUri: String, until: (List<ActivityManager.RecentTaskInfo>) -> Boolean): List<ActivityManager.RecentTaskInfo> {
+        val deadline = SystemClock.uptimeMillis() + 15_000
+        while (true) {
+            val tasks = context.getSystemService(ActivityManager::class.java).appTasks
+                .mapNotNull { runCatching { it.taskInfo }.getOrNull() }.filter { it.baseIntent.data?.toString() == tabUri }
+            if (until(tasks)) return tasks
+            if (SystemClock.uptimeMillis() > deadline) fail("live page tasks: $tasks")
+            SystemClock.sleep(150)
+        }
+    }
+
+    /** The titles of the open-document tabs on screen (any window of the app). */
+    private fun tabTitles(): List<String> = nodes()
+        .filter { it.viewIdResourceName?.endsWith(":id/openDocumentTabTitle") == true }
+        .mapNotNull { it.text?.toString() }
+
+    private fun awaitTabTitles(message: String, until: (List<String>) -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 20_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (until(tabTitles())) return
+            SystemClock.sleep(150)
+        }
+        fail("$message: tabs on screen ${tabTitles()}")
+    }
+
+    private fun clickTabTitled(title: String) {
+        val node = nodes().firstOrNull { it.viewIdResourceName?.endsWith(":id/openDocumentTabTitle") == true && it.text?.toString() == title }
+        click(requireNotNull(node) { "no tab \"$title\": ${tabTitles()}" })
+    }
+
+    /** Close, in the live page's menu grid. */
+    private fun closeFromMenu() {
+        clickDescription(context.getString(R.string.actions))
+        clickButton(context.getString(R.string.close))
+    }
+
 
     private fun stub(address: String, title: String) = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -356,13 +499,12 @@ It opens in Thoughts, on a device that can reach this address.</p></body></html>
         fail("nothing described \"$description\"")
     }
 
-    /** Leaves no live page open for the next test. */
+    /** Leaves no live page open for the next test: each is a task of its own. */
     private fun closeLivePage() {
-        repeat(3) {
-            nodes().firstOrNull { it.text?.toString()?.startsWith("Live · ") == true } ?: return
-            nodes().firstOrNull { it.contentDescription?.toString() == "Close" && it.isClickable }?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            SystemClock.sleep(800)
-        }
+        context.getSystemService(ActivityManager::class.java).appTasks
+            .filter { task -> runCatching { isLivePageTab(task.taskInfo.baseIntent.data?.toString()) }.getOrDefault(false) }
+            .forEach { runCatching { it.finishAndRemoveTask() } }
+        SystemClock.sleep(800)
     }
 
     private fun screenshot(name: String) {

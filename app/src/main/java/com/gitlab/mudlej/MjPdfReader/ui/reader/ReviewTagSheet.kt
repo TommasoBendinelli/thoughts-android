@@ -88,6 +88,11 @@ import com.google.android.material.textfield.TextInputLayout
  * ([ReviewTagGroups.Group.askedAfter] false) are left out; a before-and-after group (Recall) is asked
  * again ([selected] already holds its predicted step). [agentPrediction], when given, is the agent's
  * recall prediction under the title. "Ask" in a group's menu sets when a review asks it.
+ *
+ * A project card passes its
+ * [progress]: under the title, a Progress header with the line since its last answer and its diary
+ * (a box of its own that scrolls when long); the rows under it, its free-text rows asked after the
+ * answer ("What I think now"), ask what the user thinks having seen it. Without it the sheet is as before.
  */
 internal fun createReviewTagSheet(
     context: Context,
@@ -99,6 +104,8 @@ internal fun createReviewTagSheet(
     current: Collection<String>,
     onTagCreated: (String) -> Unit,
     agentPrediction: CharSequence? = null,
+    cardKind: String? = null,
+    progress: ReviewProgressHeader? = null,
     onChanged: (List<String>) -> Unit,
 ): BottomSheetDialog {
     val inflater = LayoutInflater.from(context)
@@ -318,7 +325,8 @@ internal fun createReviewTagSheet(
         mapping = ReviewTagMerges.mapping()
         // Groups asked only before the answer are not asked again (review in two steps).
         val allSections = reviewTagSheetSections(ReviewTagGroups.sections(order), usage, label)
-        val sections = allSections.filter { it.group?.askedAfter != false }
+        // Nor groups asked only on the other kind of card (a project card has no Confidence).
+        val sections = allSections.filter { it.group?.askedAfter != false && it.group?.askedOn(cardKind) != false }
         // Group tags this phone has not used yet can be chosen like any other.
         sections.flatMap { it.tags }.filter { it !in order }.forEach { order += it }
         // Moves count in the whole record, past the groups left out too.
@@ -370,9 +378,14 @@ internal fun createReviewTagSheet(
         sections.forEach { openByDefault[ReviewGroupNotes.keyOf(it.group)] = reviewTagGroupOpenByDefault(it.group, hasGroups) }
         binding.reviewTagScales.removeAllViews()
         scales.clear()
-        sections.filter { it.group?.isScale == true }.forEach { section ->
+        // Sliders, and free-text rows: a group without steps or tags is its note box alone.
+        sections.filter { it.group?.isScale == true || it.group?.isText == true }.forEach { section ->
             val group = checkNotNull(section.group)
             val key = ReviewGroupNotes.keyOf(group)
+            if (group.isText) {
+                openByDefault[key] = true
+                openNotes += key
+            }
             val steps = group.scale.orEmpty()
             val item = ItemReviewTagScaleBinding.inflate(inflater, binding.reviewTagScales, false)
             item.reviewTagScaleName.text = group.name
@@ -408,7 +421,15 @@ internal fun createReviewTagSheet(
             // Tags are gone: a slider shows only its steps (and its note).
             item.reviewTagScaleTagsCaption.isVisible = false
             item.reviewTagScaleChips.isVisible = false
-            item.reviewTagScaleNoteLayout.hint = context.getString(R.string.review_tag_groups_note_hint, group.name)
+            if (group.isText) {
+                // Nothing to slide: the note box is the row, always open.
+                item.reviewTagScaleEmpty.isVisible = false
+                item.reviewTagScaleEditButton.isVisible = false
+                item.reviewTagScaleNoteButton.isVisible = false
+            }
+            // On a project card a free-text row asked after the answer says what the user thinks now.
+            item.reviewTagScaleNoteLayout.hint = if (progress != null && group.isText) context.getString(R.string.review_progress_thoughts_hint)
+                else context.getString(R.string.review_tag_groups_note_hint, group.name)
             item.reviewTagScaleNote.setText(draft.note(key))
             item.reviewTagScaleNote.doAfterTextChanged { text ->
                 draft.setNote(key, text?.toString().orEmpty())
@@ -429,6 +450,14 @@ internal fun createReviewTagSheet(
     }
     binding.reviewTagSheetAgent.text = agentPrediction
     binding.reviewTagSheetAgent.isVisible = !agentPrediction.isNullOrEmpty()
+    binding.reviewTagSheetProgress.isVisible = progress != null
+    if (progress != null) {
+        binding.reviewTagSheetProgressLine.text = progress.line
+        binding.reviewTagSheetDiary.text = progress.diary
+        binding.reviewTagSheetDiaryScroll.isVisible = !progress.diary.isNullOrEmpty()
+        // A long diary scrolls in its box, at most about two fifths of the screen, so "What I think now" stays near.
+        binding.reviewTagSheetDiaryScroll.maxHeight = (context.resources.displayMetrics.heightPixels * 0.4f).toInt()
+    }
     // A new group could only hold tags until made a slider; tags are gone, so it is not offered.
     binding.reviewNewTagGroup.isVisible = false
     // The answer's one free-form note, at the end and always open; kept in the draft under its reserved key.

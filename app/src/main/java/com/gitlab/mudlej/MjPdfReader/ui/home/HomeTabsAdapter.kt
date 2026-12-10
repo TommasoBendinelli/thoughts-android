@@ -17,13 +17,13 @@ class HomeTabsAdapter(
         val swipeRefresh: SwipeRefreshLayout,
     ) : RecyclerView.ViewHolder(swipeRefresh)
 
-    override fun getItemCount() = HomeTab.entries.size
+    override fun getItemCount() = HOME_PAGER_TABS.size
 
     override fun getItemViewType(position: Int) = position
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageViewHolder {
         val inflater = LayoutInflater.from(parent.context)
-        val swipeRefresh = when (HomeTab.entries[viewType]) {
+        val swipeRefresh = when (HOME_PAGER_TABS[viewType]) {
             HomeTab.DIARY -> inflater.inflate(
                 com.gitlab.mudlej.MjPdfReader.R.layout.page_home_diary,
                 parent,
@@ -46,6 +46,6 @@ class HomeTabsAdapter(
     }
 
     override fun onBindViewHolder(holder: PageViewHolder, position: Int) {
-        onPageAttached(HomeTab.entries[position], holder.swipeRefresh)
+        onPageAttached(HOME_PAGER_TABS[position], holder.swipeRefresh)
     }
 }

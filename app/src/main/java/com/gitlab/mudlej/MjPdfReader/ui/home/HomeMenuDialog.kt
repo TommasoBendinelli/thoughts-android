@@ -20,6 +20,7 @@ class HomeMenuDialog(
     private val onShowStats: () -> Unit,
     private val onSyncNow: () -> Unit,
     private val onShowOperations: () -> Unit,
+    private val onShowComments: () -> Unit,
 ) {
 
     fun show() {
@@ -36,10 +37,10 @@ class HomeMenuDialog(
 
         bindLibraryDetails(binding)
 
-        com.gitlab.mudlej.MjPdfReader.ui.agentnotes.AgentNotesDot.showNow(activity, binding.agentNotesRowDot)
-        binding.agentNotesRow.setOnClickListener {
+        // Comments, once a tab; Agent notes is next to the title now.
+        binding.commentsRow.setOnClickListener {
             dialog.dismiss()
-            activity.startActivity(com.gitlab.mudlej.MjPdfReader.ui.agentnotes.AgentNotesListActivity.intent(activity))
+            onShowComments()
         }
         // "Instant notes" while push does not deliver notes; a new study session starts from Agent notes.
         StudyModeControls.bind(

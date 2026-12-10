@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Written for Thoughts. License is GPLv3. -->
-<!-- New session (Agent notes, top right; the reader's Study session panel): what the new session may
-     use, where it runs and which agent, then Start (the computer or the server starts it) or Copy prompt
+<!-- New agent note session (Agent notes, top right; the reader's Study session panel): what the new
+     session may use, where it runs and which agent, then Start (the computer or the server starts it), Start
+     from a glasses picture (the picture is the session's first note, drawn on before Send) or Copy the prompt
      (paste it yourself). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -92,19 +93,33 @@
             app:closeIconTint="?attr/colorOnSurfaceVariant"
             app:closeIconVisible="true" />
     </FrameLayout>
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/agent_notes_session_sources_hint"
-        android:textAppearance="?attr/textAppearanceBodySmall"
-        android:textColor="?attr/colorOnSurfaceVariant" />
-
+    <!-- Only when a session on the server needs the person's API key first. -->
     <TextView
         android:id="@+id/newSessionExplanation"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:textAppearance="?attr/textAppearanceBodySmall"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:visibility="gone" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/newSessionPicture"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        android:text="@string/agent_notes_start_session_explanation"
-        android:textAppearance="?attr/textAppearanceBodyMedium"
-        android:textColor="?attr/colorOnSurfaceVariant" />
+        android:maxLines="1"
+        android:minHeight="52dp"
+        android:text="@string/agent_notes_start_from_picture"
+        app:icon="@drawable/ic_photo_camera"
+        app:iconGravity="textStart" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/newSessionCopyPrompt"
+        style="@style/DialogTextLinkButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start"
+        android:layout_marginTop="4dp"
+        android:text="@string/agent_notes_copy_prompt_instead" />
 </LinearLayout>

@@ -350,6 +350,7 @@ internal class ReviewFeedbackController(
         chooseFirst: Boolean = false,
     ) {
         val editor = DialogReviewFeedbackBinding.inflate(activity.layoutInflater)
+        compactFeedbackEditorWhileTyping(editor)
         editor.reviewFeedbackQuote.text = activity.getString(R.string.review_feedback_quote, quote.replace(Regex("\\s+"), " ").trim())
         if (existing != null && sharedFrom != null) {
             editor.reviewFeedbackSharedFrom.text = feedbackSharedLabel(activity, sharedFrom)

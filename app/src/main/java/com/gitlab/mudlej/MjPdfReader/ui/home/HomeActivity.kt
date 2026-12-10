@@ -30,7 +30,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
 import androidx.core.widget.doOnTextChanged
 import androidx.core.view.doOnPreDraw
@@ -282,6 +281,7 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
     private var pendingReviewQaExport: ReviewQaExportRequest? = null
     private val tabRenderTracker = HomeTabRenderTracker()
     private var commentIssuesPage: SwipeRefreshLayout? = null
+    private var commentsPage: SwipeRefreshLayout? = null
     private var commentIssuesNeedRender = true
     /** "“Course notes” is no longer shared", once per ended link, after a Sync and whenever Home shows. */
     private val projectLinkNotices by lazy { ProjectLinkNotices(this) }
@@ -329,6 +329,12 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
     private val commentIssuesBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             hideCommentIssues()
+        }
+    }
+
+    private val commentsBackCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            hideComments()
         }
     }
 
@@ -459,6 +465,7 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
         )
         // Registered first so the comment list's own selection Back runs before this one.
         onBackPressedDispatcher.addCallback(this, commentIssuesBackCallback)
+        onBackPressedDispatcher.addCallback(this, commentsBackCallback)
         // The Comments tab is gone; its list only opens as "Comment issues" from the Sync dialog.
         overviewTab = OverviewTabController(
             this,
@@ -478,13 +485,15 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
             onPendingChangesChanged = ::scheduleRenderStatusRefresh,
             onHideSearch = ::hideHomeSearch,
         )
-        // The Annotations tab: comments by document, as on the Mac. Its own list, apart from Comment issues.
+        // Comments: comments by document, as on the Mac. Its own list, apart from Comment issues; it opens from the
+        // menu, over the tabs, so the search at the top is out of its reach.
         annotationsTab = OverviewTabController(
             this,
             lifecycleScope,
             commentCatalogue,
             phoneRenderQueue,
             pref,
+            showSearchAction = false,
             onOpenComment = ::openOverviewComment,
             onDataChanged = ::refresh,
             onPendingChangesChanged = ::scheduleRenderStatusRefresh,
@@ -583,23 +592,27 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
             },
             onSyncNow = ::requestManualSync,
             onShowOperations = ::showOperations,
+            onShowComments = ::showComments,
         )
         onBackPressedDispatcher.addCallback(this, reviewBackCallback)
         onBackPressedDispatcher.addCallback(this, searchBackCallback)
         binding.homeSearchButton.setOnClickListener { showHomeSearch() }
         binding.homeMenuButton.setOnClickListener { menuDialog.show() }
-        // Agent notes is in this menu: its dot says a new note waits (no notification while Thoughts is open).
-        com.gitlab.mudlej.MjPdfReader.ui.agentnotes.AgentNotesDot.bind(
-            this, binding.homeMenuAgentNotesDot, binding.homeMenuButton, R.string.home_menu_title)
-        binding.syncStatusButton.setOnClickListener { showSyncMenu() }
-        binding.openPdfFab.setOnClickListener {
-            when (currentTab()) {
-                HomeTab.NOTES -> notesTab.showActions(binding.openPdfFab)
-                HomeTab.ANNOTATIONS -> annotationsTab.showActions(binding.openPdfFab)
-                HomeTab.LIBRARY -> com.gitlab.mudlej.MjPdfReader.ui.reader.ReaderSessionNavigation.open(this)
-                HomeTab.DIARY, HomeTab.REVIEW -> Unit
-            }
+        // Agent notes, next to the title: its dot says a new note waits (no notification while
+        // Thoughts is open).
+        binding.homeAgentNotesButton.setOnClickListener {
+            startActivity(com.gitlab.mudlej.MjPdfReader.ui.agentnotes.AgentNotesListActivity.intent(this))
         }
+        androidx.appcompat.widget.TooltipCompat.setTooltipText(binding.homeAgentNotesButton, getString(R.string.agent_notes))
+        com.gitlab.mudlej.MjPdfReader.ui.agentnotes.AgentNotesDot.bind(
+            this, binding.homeAgentNotesDot, binding.homeAgentNotesButton)
+        binding.syncStatusButton.setOnClickListener { showSyncMenu() }
+        // The viewer, next to Agent notes (instead of the PDF button at the bottom right of the
+        // Library): the reader as it was left, or an empty one.
+        binding.homeViewerButton.setOnClickListener {
+            com.gitlab.mudlej.MjPdfReader.ui.reader.ReaderSessionNavigation.open(this)
+        }
+        androidx.appcompat.widget.TooltipCompat.setTooltipText(binding.homeViewerButton, getString(R.string.home_open_pdf_viewer))
         binding.addNoteFab.setOnClickListener { openQuickNote() }
         updateHomeFab()
         handleArtifactPromptIntent(intent)
@@ -651,22 +664,18 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
             ?.layoutManager
             ?.isItemPrefetchEnabled = false
 
+        // Icons, not names; the name is the icon's description and its tooltip on a long press.
         TabLayoutMediator(binding.homeTabs, binding.homePager) { tab, position ->
-            tab.setText(
-                when (HomeTab.entries[position]) {
-                    HomeTab.NOTES -> R.string.note_type_plural
-                    HomeTab.DIARY -> R.string.home_tab_diary
-                    HomeTab.LIBRARY -> R.string.home_tab_library
-                    HomeTab.REVIEW -> R.string.home_tab_review
-                    HomeTab.ANNOTATIONS -> R.string.home_tab_annotations
-                }
-            )
+            val homeTab = HOME_PAGER_TABS[position]
+            tab.setIcon(homeTabIcon(homeTab))
+            tab.contentDescription = getString(homeTabName(homeTab))
         }.attach()
 
-        binding.homePager.setCurrentItem(pref.getHomeTab().ordinal, false)
+        val savedTab = pref.getHomeTab()
+        binding.homePager.setCurrentItem(HOME_PAGER_TABS.indexOf(savedTab).coerceAtLeast(0), false)
         binding.homePager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
-                pref.setHomeTab(HomeTab.entries[position])
+                pref.setHomeTab(HOME_PAGER_TABS[position])
                 selectionController.finish()
                 notesTab.finishSelection()
                 annotationsTab.finishSelection()
@@ -683,48 +692,13 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
     private fun updateHomeFab() {
         val tab = currentTab()
         // The Diary's field is on the page itself, so it needs neither button.
-        val covered = isHomeSearchShowing() || isCommentIssuesShowing()
+        val covered = isHomeSearchShowing() || isCommentIssuesShowing() || isCommentsShowing()
+        // The Library's PDF button went: the viewer is at the top, Add project in the list.
         binding.addNoteFab.visibility = if (!covered && tab == HomeTab.NOTES) View.VISIBLE else View.GONE
-        binding.openPdfFab.visibility =
-            if (!covered && (tab == HomeTab.LIBRARY || tab == HomeTab.ANNOTATIONS)) View.VISIBLE else View.GONE
-        // On Annotations the button opens the list's actions: add, sort, filter, undo and redo.
-        val annotations = tab == HomeTab.ANNOTATIONS
-        binding.openPdfFab.setImageResource(if (annotations) R.drawable.ic_more_horizontal else R.drawable.ic_elevated_pdf)
-        binding.openPdfFab.contentDescription =
-            getString(if (annotations) R.string.overview_actions else R.string.home_open_pdf_viewer)
-        binding.openPdfFab.setOnLongClickListener(null)
-        androidx.core.view.ViewCompat.removeAccessibilityAction(
-            binding.openPdfFab,
-            androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK.id,
-        )
-        if (tab == HomeTab.LIBRARY) {
-            binding.openPdfFab.setOnLongClickListener {
-                showLibraryCreateMenu()
-                true
-            }
-            androidx.core.view.ViewCompat.replaceAccessibilityAction(
-                binding.openPdfFab,
-                androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
-                getString(R.string.library_add_project),
-            ) { _, _ ->
-                showLibraryCreateMenu()
-                true
-            }
-        }
     }
 
     private fun openQuickNote() {
         startActivity(Intent(this, com.gitlab.mudlej.MjPdfReader.ui.notes.QuickNoteActivity::class.java))
-    }
-
-    private fun showLibraryCreateMenu() {
-        PopupMenu(this, binding.openPdfFab).apply {
-            menu.add(R.string.library_add_project).setOnMenuItemClickListener {
-                libraryTab.addProject()
-                true
-            }
-            show()
-        }
     }
 
     private fun showOpenPdfMenu() {
@@ -736,7 +710,25 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
             currentTab() == HomeTab.REVIEW && reviewTab.canGoBack()
     }
 
-    private fun currentTab(): HomeTab = HomeTab.entries[binding.homePager.currentItem]
+    /** The tab in view: Comments while it is open over the tabs, else the tab of the pager. */
+    private fun currentTab(): HomeTab =
+        if (isCommentsShowing()) HomeTab.ANNOTATIONS else HOME_PAGER_TABS[binding.homePager.currentItem]
+
+    private fun homeTabIcon(tab: HomeTab): Int = when (tab) {
+        HomeTab.DIARY -> R.drawable.ic_home_tab_diary
+        HomeTab.NOTES -> R.drawable.ic_home_tab_todos
+        HomeTab.LIBRARY -> R.drawable.ic_home_tab_library
+        HomeTab.REVIEW -> R.drawable.ic_home_tab_review
+        HomeTab.ANNOTATIONS -> R.drawable.ic_comment
+    }
+
+    private fun homeTabName(tab: HomeTab): Int = when (tab) {
+        HomeTab.NOTES -> R.string.note_type_plural
+        HomeTab.DIARY -> R.string.home_tab_diary
+        HomeTab.LIBRARY -> R.string.home_tab_library
+        HomeTab.REVIEW -> R.string.home_tab_review
+        HomeTab.ANNOTATIONS -> R.string.home_tab_annotations
+    }
 
     private fun showWhatsNewOnFirstRun() {
         if (pref.getShowFeaturesDialog()) {
@@ -880,9 +872,56 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
 
     private fun isCommentIssuesShowing(): Boolean = binding.commentIssuesPanel.visibility == View.VISIBLE
 
+    private fun isCommentsShowing(): Boolean =
+        ::binding.isInitialized && binding.commentsPanel.visibility == View.VISIBLE
+
+    /**
+     * Comments, from the menu (no longer a tab), over Home as Comment issues is; Back returns to
+     * the tab underneath. The list keeps its actions (add, sort, filter, undo, redo) at the top right.
+     */
+    private fun showComments() {
+        hideHomeSearch()
+        hideCommentIssues()
+        selectionController.finish()
+        notesTab.finishSelection()
+        if (commentsPage == null) {
+            val page = layoutInflater.inflate(R.layout.page_home_overview, binding.commentsContainer, false) as SwipeRefreshLayout
+            binding.commentsContainer.addView(page)
+            commentsPage = page
+            binding.commentsToolbar.setNavigationOnClickListener { hideComments() }
+            binding.commentsToolbar.menu.add(0, R.id.commentsActions, 0, R.string.overview_actions).apply {
+                setIcon(R.drawable.ic_more_horizontal)
+                setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS)
+            }
+            binding.commentsToolbar.setOnMenuItemClickListener {
+                annotationsTab.showActions(binding.commentsToolbar.findViewById(R.id.commentsActions) ?: binding.commentsToolbar)
+                true
+            }
+            annotationsTab.attach(page)
+            setupPullToRefresh(HomeTab.ANNOTATIONS, page)
+        }
+        binding.commentsPanel.visibility = View.VISIBLE
+        commentsBackCallback.isEnabled = true
+        tabRenderTracker.markDirty(HomeTab.ANNOTATIONS)
+        updateReviewBackState()
+        updateHomeFab()
+        renderSelectedTab()
+    }
+
+    private fun hideComments() {
+        if (!isCommentsShowing()) return
+        annotationsTab.finishSelection()
+        binding.commentsPanel.visibility = View.GONE
+        commentsBackCallback.isEnabled = false
+        updateReviewBackState()
+        updateHomeFab()
+        renderSelectedTab()
+    }
+
     /** The comments that need attention, over Home; Back returns to the tab underneath. */
     private fun showCommentIssues() {
         hideHomeSearch()
+        hideComments()
         if (commentIssuesPage == null) {
             val page = layoutInflater.inflate(R.layout.page_home_overview, binding.commentIssuesContainer, false) as SwipeRefreshLayout
             binding.commentIssuesContainer.addView(page)
@@ -930,7 +969,8 @@ class HomeActivity : AppCompatActivity(), HomeItemFunctions {
     private fun handleNotesIntent(intent: Intent) {
         if (!intent.getBooleanExtra(EXTRA_SHOW_NOTES, false)) return
         intent.removeExtra(EXTRA_SHOW_NOTES)
-        binding.homePager.setCurrentItem(HomeTab.NOTES.ordinal, false)
+        hideComments()
+        binding.homePager.setCurrentItem(HOME_PAGER_TABS.indexOf(HomeTab.NOTES), false)
         notesTab.showNotes()
     }
 

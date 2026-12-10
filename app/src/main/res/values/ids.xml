@@ -8,4 +8,6 @@
     <item name="readAloudKeyEditor" type="id" />
     <!-- Home's "Comment issues" toolbar action. -->
     <item name="commentIssuesActions" type="id" />
+    <item name="commentsActions" type="id" />
+    <item name="review_before_range_clear" type="id" />
 </resources>

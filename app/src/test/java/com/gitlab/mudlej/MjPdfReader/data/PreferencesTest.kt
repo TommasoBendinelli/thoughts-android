@@ -262,6 +262,17 @@ class PreferencesTest {
     }
 
     @Test
+    fun anEarlierDefaultStudyModePromptThatWatchedTheGlassesFoldersCountsAsTheDefault() {
+        val study = AgentPromptTemplates.Kind.STUDY_MODE
+        // The grading default is one of the earlier defaults; each had the agent watch the glasses folders.
+        val earlier = AgentPromptTemplates.PREVIOUS_DEFAULT_STUDY_MODE_TEMPLATE
+        assertTrue(AgentPromptTemplates.isPreviousStudyModeDefault(earlier))
+        val shared = InMemorySharedPreferences(mapOf(Preferences.studyModePromptTemplateKey to earlier))
+        assertEquals(AgentPromptTemplates.DEFAULT_STUDY_MODE_TEMPLATE, Preferences(shared).getAgentPromptTemplate(study))
+        assertFalse(Preferences(shared).getAgentPromptTemplate(study).contains("Watch both folders"))
+    }
+
+    @Test
     fun theGradingStudyModeDefaultCountsAsTheDefaultAndEditedCopiesStay() {
         val study = AgentPromptTemplates.Kind.STUDY_MODE
         val previous = AgentPromptTemplates.PREVIOUS_DEFAULT_STUDY_MODE_TEMPLATE

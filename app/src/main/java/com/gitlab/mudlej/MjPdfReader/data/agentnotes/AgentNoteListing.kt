@@ -42,8 +42,8 @@ data class AgentNoteFilter(val reviewCardId: String? = null, val documentId: Str
  * the server's record winning for metadata (receipts, replies), deleted notes dropped; newest first.
  * Reading overlay mark notes are opened from their marks and never listed, nor are pages of Copy for agent's text
  * ([AgentNote.isCopyForAgentPage]): those are for an agent.
- * When [serverComplete] (the server returned fewer notes than asked for), a cached note the server
- * no longer lists was deleted elsewhere and is dropped too, unless a reply to it still waits to be sent.
+ * A cached note the server no longer lists was deleted elsewhere and is dropped too, unless a reply to it still
+ * waits to be sent ([agentNotesDeletedElsewhere]).
  */
 fun mergeAgentNotes(
     local: List<AgentNote>,
@@ -53,12 +53,10 @@ fun mergeAgentNotes(
     serverComplete: Boolean = false,
 ): List<AgentNoteEntry> {
     val localIds = local.map { it.noteId }.toSet()
-    val serverIds = server?.map { it.noteId }?.toSet()
+    val gone = server?.let { agentNotesDeletedElsewhere(local, it, localReplies, filter, serverComplete).toSet() }.orEmpty()
     val byId = LinkedHashMap<String, AgentNote>()
-    local.filter { filter.matches(it) && !it.isOverlayMark && !it.isCopyForAgentPage }.filter { note ->
-        serverIds == null || !serverComplete || note.noteId in serverIds ||
-            localReplies[note.noteId].orEmpty().any { it.pending }
-    }.forEach { byId[it.noteId] = it }
+    local.filter { filter.matches(it) && !it.isOverlayMark && !it.isCopyForAgentPage && it.noteId !in gone }
+        .forEach { byId[it.noteId] = it }
     server?.filter { filter.matches(it) && !it.isOverlayMark && !it.isCopyForAgentPage }?.forEach { note ->
         if (note.deleted) byId.remove(note.noteId) else byId[note.noteId] = note
     }
@@ -97,3 +95,84 @@ fun arrowNotes(notes: List<AgentNote>, current: AgentNote): List<AgentNote> {
         .let { found -> if (found.any { it.noteId == current.noteId }) found else found + current }
     return kept.sortedWith(compareBy<AgentNote> { it.createdAt }.thenBy { it.sequence })
 }
+
+/**
+ * Whether the open notes list must load again: a note got its unseen dot since [before] (it arrived while the
+ * list was open, as the note saying a new study session runs) and the list does not show it ([listed]).
+ */
+internal fun agentNoteListMissesArrival(before: Set<String>, now: Set<String>, listed: Set<String>): Boolean =
+    (now - before).any { it !in listed }
+
+/**
+ * The cached notes (matching [filter]) that the server deleted. The server lists its newest notes, highest
+ * sequence first: a cached note it does not list was deleted when the list is complete ([serverComplete], fewer
+ * notes than asked for), or when its sequence is within the listed ones (at least the lowest listed), as the Mac's
+ * Agent Notes window decides. A note a reply to which still waits to be sent stays, and so do reading overlay
+ * mark notes (never listed) and pages not yet on the server (sequence 0).
+ */
+fun agentNotesDeletedElsewhere(
+    local: List<AgentNote>,
+    server: List<AgentNote>,
+    localReplies: Map<String, List<LocalAgentNoteReply>>,
+    filter: AgentNoteFilter,
+    serverComplete: Boolean,
+): List<String> {
+    val listed = server.map { it.noteId }.toSet()
+    val lowest = server.minOfOrNull { it.sequence } ?: Long.MAX_VALUE
+    return local.filter { note ->
+        filter.matches(note) && !note.isOverlayMark && note.noteId !in listed && note.sequence > 0L &&
+            (serverComplete || note.sequence >= lowest) && localReplies[note.noteId].orEmpty().none { it.pending }
+    }.map { it.noteId }
+}
+
+/** What an agent's note answers: one of the user's replies (to note [noteId]) or a page the user sent ([noteId]). */
+sealed class AgentNoteAnswered {
+    data class Reply(val noteId: String, val replyId: String) : AgentNoteAnswered()
+    data class Page(val noteId: String) : AgentNoteAnswered()
+}
+
+/**
+ * What an agent's [note] answers (a way to see the picture or the text a reply
+ * answers): the newest reply or page the user sent to the note's conversation before the note came. A reply
+ * belongs to the conversation of the note it answers; a page to the session it was sent to (`origin.conversation_id`)
+ * or, for a page that started a session, to the session its waker's "started" note names (`origin.item_id`). Null
+ * for a page of the user's own, a note without a conversation, or when nothing of the user's came before it.
+ */
+fun agentNoteAnswered(
+    note: AgentNote,
+    notes: List<AgentNote>,
+    localReplies: Map<String, List<LocalAgentNoteReply>>,
+): AgentNoteAnswered? {
+    if (note.isPhonePage) return null
+    val conversation = note.conversationKey ?: return null
+    val arrived = instantOf(note.createdAt) ?: return null
+    val started = notes.mapNotNull { started ->
+        val origin = started.origin ?: return@mapNotNull null
+        val item = origin.string("item_id")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+        val session = origin.string("conversation_id")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+        item to session
+    }.toMap()
+    val candidates = mutableMapOf<String, Pair<java.time.Instant, AgentNoteAnswered>>()
+    for (answered in notes) {
+        if (answered.isPhonePage) {
+            if (answered.isUnsentPhonePage || answered.isCopyForAgentPage) continue
+            val session = answered.origin?.string("conversation_id")?.takeIf(String::isNotBlank) ?: started[answered.noteId]
+            if (session != conversation) continue
+            instantOf(answered.createdAt)?.let { candidates[answered.noteId] = it to AgentNoteAnswered.Page(answered.noteId) }
+            continue
+        }
+        if (answered.conversationKey != conversation) continue
+        for (reply in answered.replies) {
+            instantOf(reply.createdAt)?.let { candidates[reply.replyId] = it to AgentNoteAnswered.Reply(answered.noteId, reply.replyId) }
+        }
+        for (reply in localReplies[answered.noteId].orEmpty()) {
+            if (!reply.sent || reply.replyId in candidates) continue
+            val sentAt = instantOf(reply.server?.createdAt) ?: java.time.Instant.ofEpochMilli(reply.createdAtMillis)
+            candidates[reply.replyId] = sentAt to AgentNoteAnswered.Reply(answered.noteId, reply.replyId)
+        }
+    }
+    return candidates.values.filter { it.first < arrived }.maxByOrNull { it.first }?.second
+}
+
+private fun instantOf(text: String?): java.time.Instant? =
+    text?.takeIf(String::isNotBlank)?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }

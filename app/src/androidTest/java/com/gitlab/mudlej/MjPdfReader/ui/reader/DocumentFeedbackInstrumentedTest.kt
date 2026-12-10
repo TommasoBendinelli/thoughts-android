@@ -432,4 +432,409 @@ class DocumentFeedbackInstrumentedTest {
             root.deleteRecursively()
         }
     }
+    /**
+     * Question… on a passage opens an editor for a question only: titled Question, no row of
+     * Like / Dislike / Question / Comment, "Your question" as its hint, and Glasses next to Add picture when the
+     * glasses camera is set up. Glasses that cannot be reached add no picture and leave the editor as it was;
+     * closing it with text saves a question, and the question goes to the agent as a page note (the passage's
+     * page, the quote and the question). Screen: /data/local/tmp/document-feedback-20-question.png.
+     */
+    @Test fun questionOpensAQuestionOnlyEditorWithGlasses() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        val stem = "document-feedback-question-${UUID.randomUUID()}"
+        val root = File(context.cacheDir, stem).apply { mkdirs() }
+        val pdf = File(PhoneRenderQueue.defaultCanonicalPdfDirectory(), "$stem.pdf")
+        val previousFeedbackFile = DocumentFeedback.file
+        val previousCardFeedbackFile = ReviewCardFeedback.file
+        DocumentFeedback.file = { File(root, "document-feedback.json") }
+        ReviewCardFeedback.file = { File(root, "card-feedback.json") }
+        val preferences = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        val previousGlasses = preferences.getString(com.gitlab.mudlej.MjPdfReader.data.Preferences.glassesCameraUrlKey, null)
+        // Nothing listens on port 9 here: the glasses are "not connected".
+        preferences.edit().putString(com.gitlab.mudlej.MjPdfReader.data.Preferences.glassesCameraUrlKey, "http://127.0.0.1:9").commit()
+        // The server: records the page note the question sends.
+        val sentNotes = java.util.concurrent.CopyOnWriteArrayList<Pair<com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNote, ByteArray>>()
+        com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotes.apiOverride = object : com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotesApi {
+            override fun inbox(after: Long?, wait: Int, reviewCardId: String?, documentId: String?): com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteInboxPage {
+                Thread.sleep(500)
+                return com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteInboxPage(emptyList(), after ?: 0)
+            }
+            override fun list(documentId: String?, reviewCardId: String?, limit: Int) = emptyList<com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNote>()
+            override fun note(noteId: String) = com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNote(noteId)
+            override fun downloadImage(note: com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNote) = throw java.io.IOException("not used")
+            override fun downloadReplyImage(reply: com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteReply) = throw java.io.IOException("not used")
+            override fun receipt(noteId: String, state: String) = com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNote(noteId)
+            override fun postReply(noteId: String, replyId: String, imageBytes: ByteArray, mediaType: String, strokesJson: String?, message: String?) =
+                throw java.io.IOException("not used")
+            override fun delete(noteId: String) = Unit
+            override fun createNote(note: com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNote, imageBytes: ByteArray, strokeCount: Int) =
+                note.also { sentNotes += it to imageBytes }
+            override fun wakers() = com.google.gson.JsonParser.parseString(
+                "{\"wakers\":[{\"machine\":\"server\",\"live\":true,\"sessions\":[{\"session_id\":\"0190a000-0000-7000-8000-0000000000aa\"," +
+                    "\"title\":\"Agent Study\",\"state\":\"idle\"}]}]}").asJsonObject
+        }
+        val paint = Paint().apply { textSize = 18f; isAntiAlias = true }
+        val line = "The KL term keeps the policy close"
+        val request = PDFView.HighlightRequest(0,
+            listOf(RectF(45f, 800f - (165f + paint.ascent()), 45f + paint.measureText(line), 800f - (165f + paint.descent()))), line)
+        try {
+            val document = PdfDocument()
+            try {
+                val page = document.startPage(PdfDocument.PageInfo.Builder(600, 800, 1).create())
+                page.canvas.drawText(line, 45f, 165f, paint)
+                document.finishPage(page)
+                pdf.parentFile!!.mkdirs()
+                pdf.outputStream().use(document::writeTo)
+            } finally { document.close() }
+            val hash = MessageDigest.getInstance("SHA-256").digest(pdf.readBytes()).joinToString("") { "%02x".format(it) }
+            val documentId = com.gitlab.mudlej.MjPdfReader.data.sync.DocumentIdentityStore().registerImport("$stem.pdf", hash, pdf)
+            val intent = Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                setDataAndType(Uri.fromFile(pdf), "application/pdf")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                lateinit var binding: ActivityMainBinding
+                lateinit var feedback: DocumentFeedbackController
+                scenario.onActivity { activity ->
+                    activity.setShowWhenLocked(true)
+                    activity.setTurnScreenOn(true)
+                    activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    binding = ActivityMainBinding.bind(activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0))
+                    feedback = MainActivity::class.java.getDeclaredField("documentFeedbackController")
+                        .apply { isAccessible = true }.get(activity) as DocumentFeedbackController
+                }
+                fun awaitUi(message: String, timeoutMs: Long = 15_000, condition: () -> Boolean) {
+                    val deadline = SystemClock.uptimeMillis() + timeoutMs
+                    var matched = false
+                    while (!matched && SystemClock.uptimeMillis() < deadline) {
+                        scenario.onActivity { matched = condition() }
+                        if (!matched) SystemClock.sleep(50)
+                    }
+                    if (!matched) fail(message)
+                }
+                fun texts(view: View): List<String> = when (view) {
+                    is TextView -> listOf(view.text.toString())
+                    is ViewGroup -> (0 until view.childCount).flatMap { texts(view.getChildAt(it)) }
+                    else -> emptyList()
+                }
+                fun <T : View> windowView(viewId: Int): T? = WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull { it.findViewById<T>(viewId) }
+                fun windowTexts(): List<String> {
+                    var value = emptyList<String>()
+                    scenario.onActivity { value = WindowInspector.getGlobalWindowViews().flatMap(::texts) }
+                    return value
+                }
+
+                awaitUi("PDF loaded") { binding.pdfView.pageCount > 0 }
+                scenario.onActivity { feedback.give(request, ReviewFeedbackActions.Action.QUESTION) }
+                awaitUi("Question editor shown") { windowView<View>(R.id.reviewFeedbackComment)?.isShown == true }
+                scenario.onActivity {
+                    val shown = WindowInspector.getGlobalWindowViews().flatMap(::texts)
+                    assertTrue(shown.contains(context.getString(R.string.review_feedback_question_title)))
+                    assertFalse(shown.contains(context.getString(R.string.review_feedback_title)))
+                    assertEquals(View.GONE, windowView<View>(R.id.reviewFeedbackPolarity)!!.visibility)
+                    assertEquals(context.getString(R.string.review_feedback_question_hint),
+                        windowView<com.google.android.material.textfield.TextInputLayout>(R.id.reviewFeedbackCommentLayout)!!.hint.toString())
+                    assertTrue(windowView<View>(R.id.feedbackAddPicture)!!.isShown)
+                    assertTrue(windowView<View>(R.id.feedbackGlassesPicture)!!.isShown)
+                    // The question goes to the agent: its button says so.
+                    assertEquals(context.getString(R.string.document_question_send),
+                        windowView<TextView>(android.R.id.button1)!!.text.toString())
+                }
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(500)
+                instrumentation.uiAutomation.executeShellCommand("screencap -p /data/local/tmp/document-feedback-20-question.png").close()
+                SystemClock.sleep(700)
+
+                // Glasses that do not answer: no picture, and the buttons are back.
+                scenario.onActivity { assertTrue(windowView<View>(R.id.feedbackGlassesPicture)!!.performClick()) }
+                awaitUi("Glasses tried", timeoutMs = 30_000) {
+                    val glasses = windowView<View>(R.id.feedbackGlassesPicture)!!
+                    glasses.isEnabled && windowView<TextView>(R.id.feedbackAddPicture)!!.text.toString() ==
+                        context.getString(R.string.feedback_picture_add)
+                }
+                scenario.onActivity {
+                    assertEquals(View.GONE, windowView<View>(R.id.feedbackPictureScroll)!!.visibility)
+                    windowView<android.widget.EditText>(R.id.reviewFeedbackComment)!!.setText("Why does it stay close?")
+                }
+                instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                awaitUi("Question saved") { DocumentFeedback.forDocument(documentId).any { it.comment == "Why does it stay close?" } }
+                val saved = DocumentFeedback.forDocument(documentId).single()
+                assertEquals(ReviewCardFeedback.Kind.QUESTION, saved.kind)
+                assertEquals(ReviewCardFeedback.Polarity.NEUTRAL, saved.polarity)
+                assertEquals(line, saved.exact)
+                // ... and goes to the agent: the passage's page with the quote and the question.
+                awaitUi("Question sent to the agent") { sentNotes.isNotEmpty() }
+                val (note, png) = sentNotes.single()
+                assertEquals("Question: “$line” (p. 1)", note.title)
+                assertTrue(note.message.orEmpty().contains("My question: Why does it stay close?"))
+                assertTrue(note.message.orEmpty().contains("Passage: \"$line\""))
+                assertEquals(documentId, note.documentId)
+                assertEquals(com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNote.PHONE_PAGE, note.origin?.get("kind")?.asString)
+                assertTrue(png.isNotEmpty())
+                awaitUi("Sent, says the reader") { windowTexts().contains(context.getString(R.string.document_question_sent)) }
+                com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotes.store(context).deleteNote(note.noteId)
+
+                // Comment… opens an editor for a comment only, saved on close and not sent.
+                scenario.onActivity { feedback.give(request, ReviewFeedbackActions.Action.COMMENT) }
+                awaitUi("Comment editor shown") { windowView<View>(R.id.reviewFeedbackComment)?.isShown == true }
+                scenario.onActivity {
+                    val shown = WindowInspector.getGlobalWindowViews().flatMap(::texts)
+                    assertTrue(shown.contains(context.getString(R.string.review_feedback_comment_title)))
+                    assertFalse(shown.contains(context.getString(R.string.review_feedback_title)))
+                    assertEquals(context.getString(R.string.review_feedback_done), windowView<TextView>(android.R.id.button1)!!.text.toString())
+                    assertEquals(View.GONE, windowView<View>(R.id.reviewFeedbackPolarity)!!.visibility)
+                    assertEquals(context.getString(R.string.review_feedback_comment_hint_any),
+                        windowView<com.google.android.material.textfield.TextInputLayout>(R.id.reviewFeedbackCommentLayout)!!.hint.toString())
+                    windowView<android.widget.EditText>(R.id.reviewFeedbackComment)!!.setText("A plain remark.")
+                    assertTrue(windowView<View>(android.R.id.button1)!!.performClick())
+                }
+                awaitUi("Comment saved") { DocumentFeedback.forDocument(documentId).any { it.comment == "A plain remark." } }
+                assertEquals(ReviewCardFeedback.Kind.OTHER, DocumentFeedback.forDocument(documentId).single { it.comment == "A plain remark." }.kind)
+                SystemClock.sleep(1_000)
+                assertEquals("a comment is not sent to the agent", 1, sentNotes.size)
+
+                // Feedback…: Like or Dislike only, a sentence instead of the quote, the star following Like (4 Dec 2026).
+                scenario.onActivity { feedback.give(request, ReviewFeedbackActions.Action.FEEDBACK) }
+                awaitUi("Feedback editor shown") { windowView<View>(R.id.reviewFeedbackComment)?.isShown == true }
+                fun starOn() = windowView<com.google.android.material.button.MaterialButton>(R.id.reviewFeedbackStar)!!.isChecked
+                scenario.onActivity {
+                    assertTrue(windowView<View>(R.id.reviewFeedbackLike)!!.isShown)
+                    assertTrue(windowView<View>(R.id.reviewFeedbackDislike)!!.isShown)
+                    assertEquals(View.GONE, windowView<View>(R.id.reviewFeedbackQuestion)!!.visibility)
+                    assertEquals(View.GONE, windowView<View>(R.id.reviewFeedbackOther)!!.visibility)
+                    assertEquals(context.getString(R.string.review_feedback_goes_to_agents), windowView<TextView>(R.id.reviewFeedbackQuote)!!.text.toString())
+                    assertFalse(starOn())
+                    windowView<View>(R.id.reviewFeedbackLike)!!.performClick()
+                }
+                scenario.onActivity {
+                    assertTrue("a like is for the Mental Model", starOn())
+                    windowView<View>(R.id.reviewFeedbackDislike)!!.performClick()
+                }
+                scenario.onActivity {
+                    assertFalse("a dislike is not, unless starred", starOn())
+                    windowView<View>(R.id.reviewFeedbackLike)!!.performClick()
+                }
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(500)
+                instrumentation.uiAutomation.executeShellCommand("screencap -p /data/local/tmp/document-feedback-21-feedback.png").close()
+                SystemClock.sleep(1_000)
+                scenario.onActivity { assertTrue(windowView<View>(android.R.id.button1)!!.performClick()) }
+                awaitUi("Like saved, starred") {
+                    DocumentFeedback.forDocument(documentId).any { it.polarity == ReviewCardFeedback.Polarity.POSITIVE && it.starred }
+                }
+
+                // A like opened again: Like or Dislike only, the sentence instead of the quote.
+                val liked = DocumentFeedback.forDocument(documentId).first { it.polarity == ReviewCardFeedback.Polarity.POSITIVE }
+                scenario.onActivity { feedback.open(liked.id) }
+                awaitUi("Like opened again") { windowView<View>(R.id.reviewFeedbackDelete)?.isShown == true }
+                scenario.onActivity {
+                    assertEquals(View.GONE, windowView<View>(R.id.reviewFeedbackQuestion)!!.visibility)
+                    assertEquals(View.GONE, windowView<View>(R.id.reviewFeedbackOther)!!.visibility)
+                    assertEquals(context.getString(R.string.review_feedback_goes_to_agents), windowView<TextView>(R.id.reviewFeedbackQuote)!!.text.toString())
+                    assertTrue(starOn())
+                }
+                // While typing (keyboard up), only the kinds, the comment and Done; all back once it goes.
+                scenario.onActivity {
+                    val field = windowView<android.widget.EditText>(R.id.reviewFeedbackComment)!!
+                    field.setText((1..30).joinToString("\n") { "Line $it of a long comment." })
+                    field.requestFocus()
+                    field.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                        .showSoftInput(field, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                }
+                awaitUi("Compact while typing") {
+                    windowView<View>(R.id.reviewFeedbackQuote)!!.visibility == View.GONE &&
+                        windowView<View>(R.id.reviewFeedbackDelete)?.isShown != true
+                }
+                scenario.onActivity {
+                    assertTrue(windowView<View>(R.id.reviewFeedbackComment)!!.isShown)
+                    assertTrue(windowView<View>(R.id.reviewFeedbackLike)!!.isShown)
+                    assertTrue("a long comment scrolls in its field", windowView<View>(R.id.reviewFeedbackComment)!!.canScrollVertically(-1) ||
+                        windowView<View>(R.id.reviewFeedbackComment)!!.canScrollVertically(1))
+                }
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(800)
+                instrumentation.uiAutomation.executeShellCommand("screencap -p /data/local/tmp/document-feedback-22-typing.png").close()
+                SystemClock.sleep(1_000)
+                scenario.onActivity {
+                    val field = windowView<android.widget.EditText>(R.id.reviewFeedbackComment)!!
+                    field.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(field.windowToken, 0)
+                }
+                awaitUi("Back after typing") { windowView<View>(R.id.reviewFeedbackQuote)!!.visibility == View.VISIBLE }
+                scenario.onActivity { windowView<android.widget.EditText>(R.id.reviewFeedbackComment)!!.setText("") }
+                scenario.onActivity { assertTrue(windowView<View>(android.R.id.button1)!!.performClick()) }
+                SystemClock.sleep(500)
+
+                // Send to agent (the tab's menu): the session picked gets Copy for agent's text and the page.
+                scenario.onActivity { activity ->
+                    val tabs = MainActivity::class.java.getDeclaredField("openDocumentTabsController").apply { isAccessible = true }.get(activity)
+                    val current = tabs.javaClass.getDeclaredMethod("currentTab").apply { isAccessible = true }.invoke(tabs)
+                    tabs.javaClass.getDeclaredMethod("chooseAgentSession", current.javaClass).apply { isAccessible = true }.invoke(tabs, current)
+                }
+                // A row of the dialog's list: picked as a tap picks it (the list's item click).
+                fun clickText(view: View, text: String): Boolean = when {
+                    view is android.widget.ListView -> (0 until view.childCount).any { index ->
+                        val row = view.getChildAt(index)
+                        (row is TextView && row.text.toString() == text) &&
+                            view.performItemClick(row, view.getPositionForView(row), view.getItemIdAtPosition(view.getPositionForView(row)))
+                    }
+                    view is ViewGroup -> (0 until view.childCount).any { clickText(view.getChildAt(it), text) }
+                    else -> false
+                }
+                awaitUi("Sessions listed") { windowTexts().contains("Agent Study · server") }
+                scenario.onActivity {
+                    assertTrue(WindowInspector.getGlobalWindowViews().asReversed().any { clickText(it, "Agent Study · server") })
+                }
+                awaitUi("Sent to the session") { sentNotes.size == 2 }
+                val (copy, copyPng) = sentNotes.last()
+                assertTrue(copy.title, copy.title.startsWith("Copy for agent: "))
+                assertEquals(true, copy.origin?.get("copy_for_agent")?.asBoolean)
+                assertEquals("0190a000-0000-7000-8000-0000000000aa", copy.origin?.get("conversation_id")?.asString)
+                assertTrue(copy.message.orEmpty().contains(line) || copy.message.orEmpty().isNotBlank())
+                assertTrue(copyPng.isNotEmpty())
+                com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotes.store(context).deleteNote(copy.noteId)
+            }
+        } finally {
+            com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotes.apiOverride = null
+            context.stopService(Intent(context, com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentStudyListenerService::class.java))
+            preferences.edit().apply {
+                if (previousGlasses == null) remove(com.gitlab.mudlej.MjPdfReader.data.Preferences.glassesCameraUrlKey)
+                else putString(com.gitlab.mudlej.MjPdfReader.data.Preferences.glassesCameraUrlKey, previousGlasses)
+            }.commit()
+            DocumentFeedback.file = previousFeedbackFile
+            ReviewCardFeedback.file = previousCardFeedbackFile
+            pdf.delete()
+            root.deleteRecursively()
+        }
+    }
+
+    /** Add picture › Current page: the page the comment is on, its passage marked, becomes one of its pictures. */
+    @Test fun currentPageAddsTheCommentsPageAsAPicture() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        val stem = "document-feedback-page-${UUID.randomUUID()}"
+        val root = File(context.cacheDir, stem).apply { mkdirs() }
+        val pdf = File(PhoneRenderQueue.defaultCanonicalPdfDirectory(), "$stem.pdf")
+        val previousFeedbackFile = DocumentFeedback.file
+        val previousCardFeedbackFile = ReviewCardFeedback.file
+        DocumentFeedback.file = { File(root, "document-feedback.json") }
+        ReviewCardFeedback.file = { File(root, "card-feedback.json") }
+        val paint = Paint().apply { textSize = 18f; isAntiAlias = true }
+        val line = "The KL term keeps the policy close"
+        val passage = RectF(45f, 165f + paint.ascent(), 45f + paint.measureText(line), 165f + paint.descent())
+        val request = PDFView.HighlightRequest(0, listOf(RectF(passage.left, 800f - passage.top, passage.right, 800f - passage.bottom)), line)
+        var pictureSha: String? = null
+        try {
+            val document = PdfDocument()
+            try {
+                val page = document.startPage(PdfDocument.PageInfo.Builder(600, 800, 1).create())
+                page.canvas.drawText(line, 45f, 165f, paint)
+                document.finishPage(page)
+                pdf.parentFile!!.mkdirs()
+                pdf.outputStream().use(document::writeTo)
+            } finally { document.close() }
+            val hash = MessageDigest.getInstance("SHA-256").digest(pdf.readBytes()).joinToString("") { "%02x".format(it) }
+            val documentId = com.gitlab.mudlej.MjPdfReader.data.sync.DocumentIdentityStore().registerImport("$stem.pdf", hash, pdf)
+            val intent = Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                setDataAndType(Uri.fromFile(pdf), "application/pdf")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                lateinit var binding: ActivityMainBinding
+                lateinit var feedback: DocumentFeedbackController
+                scenario.onActivity { activity ->
+                    activity.setShowWhenLocked(true)
+                    activity.setTurnScreenOn(true)
+                    activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    binding = ActivityMainBinding.bind(activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0))
+                    feedback = MainActivity::class.java.getDeclaredField("documentFeedbackController")
+                        .apply { isAccessible = true }.get(activity) as DocumentFeedbackController
+                }
+                fun awaitUi(message: String, timeoutMs: Long = 15_000, condition: () -> Boolean) {
+                    val deadline = SystemClock.uptimeMillis() + timeoutMs
+                    var matched = false
+                    while (!matched && SystemClock.uptimeMillis() < deadline) {
+                        scenario.onActivity { matched = condition() }
+                        if (!matched) SystemClock.sleep(50)
+                    }
+                    if (!matched) fail(message)
+                }
+                fun <T : View> windowView(viewId: Int): T? = WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull { it.findViewById<T>(viewId) }
+                fun listIn(view: View): android.widget.ListView? = when (view) {
+                    is android.widget.ListView -> view
+                    is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { listIn(view.getChildAt(it)) }
+                    else -> null
+                }
+                fun choices(): android.widget.ListView? = WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull(::listIn)
+                fun entry(list: android.widget.ListView, position: Int) = (list.getChildAt(position) as? TextView)?.text?.toString()
+
+                awaitUi("PDF loaded") { binding.pdfView.pageCount > 0 }
+                scenario.onActivity { feedback.give(request, ReviewFeedbackActions.Action.COMMENT) }
+                awaitUi("Comment editor shown") { windowView<View>(R.id.reviewFeedbackComment)?.isShown == true }
+                scenario.onActivity { assertTrue(windowView<View>(R.id.feedbackAddPicture)!!.performClick()) }
+                val current = context.getString(R.string.feedback_picture_current_page, 1)
+                awaitUi("Add picture offers the current page") { choices()?.let { it.childCount == 3 && entry(it, 0) == current } == true }
+                scenario.onActivity {
+                    val list = choices()!!
+                    assertEquals(context.getString(R.string.feedback_picture_camera), entry(list, 1))
+                    assertEquals(context.getString(R.string.feedback_picture_gallery), entry(list, 2))
+                }
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(500)
+                instrumentation.uiAutomation.executeShellCommand("screencap -p /data/local/tmp/document-feedback-30-current-page-menu.png").close()
+                SystemClock.sleep(700)
+                scenario.onActivity { choices()!!.let { it.performItemClick(it.getChildAt(0), 0, 0) } }
+                awaitUi("The page is added", timeoutMs = 30_000) {
+                    windowView<View>(R.id.feedbackPictureScroll)?.visibility == View.VISIBLE &&
+                        windowView<TextView>(R.id.feedbackAddPicture)?.text?.toString() == context.getString(R.string.feedback_picture_add)
+                }
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(500)
+                instrumentation.uiAutomation.executeShellCommand("screencap -p /data/local/tmp/document-feedback-31-current-page-added.png").close()
+                SystemClock.sleep(700)
+                scenario.onActivity {
+                    windowView<android.widget.EditText>(R.id.reviewFeedbackComment)!!.setText("See the page.")
+                    assertTrue(windowView<View>(android.R.id.button1)!!.performClick())
+                }
+                awaitUi("Comment saved with the page") {
+                    DocumentFeedback.forDocument(documentId).any { it.comment == "See the page." && it.pictures.size == 1 }
+                }
+                val picture = DocumentFeedback.forDocument(documentId).single().pictures.single()
+                pictureSha = picture.objectSha256
+                val bitmap = android.graphics.BitmapFactory.decodeFile(
+                    com.gitlab.mudlej.MjPdfReader.data.review.FeedbackPictures.file(picture.objectSha256)!!.path)
+                assertEquals("the page's shape", 800.0 / 600, bitmap.height.toDouble() / bitmap.width, 0.01)
+                // The passage is washed amber; the same box lower down, where the page is blank, is not.
+                fun amber(box: RectF): Int {
+                    val scale = bitmap.width / 600f
+                    var count = 0
+                    for (y in (box.top * scale).toInt() until (box.bottom * scale).toInt()) {
+                        for (x in (box.left * scale).toInt() until (box.right * scale).toInt()) {
+                            val pixel = bitmap.getPixel(x, y)
+                            val r = android.graphics.Color.red(pixel)
+                            val g = android.graphics.Color.green(pixel)
+                            val b = android.graphics.Color.blue(pixel)
+                            if (r > 230 && g > 170 && b < 200 && r - b > 50) count++
+                        }
+                    }
+                    return count
+                }
+                val inside = amber(passage)
+                val area = (passage.width() * passage.height() * (bitmap.width / 600f) * (bitmap.width / 600f)).toInt()
+                assertTrue("the passage is marked ($inside of $area pixels)", inside > area / 3)
+                assertEquals("nothing is marked where there is no passage", 0, amber(RectF(passage).apply { offset(0f, 200f) }))
+                bitmap.recycle()
+            }
+        } finally {
+            pictureSha?.let { com.gitlab.mudlej.MjPdfReader.data.review.FeedbackPictures.file(it)?.delete() }
+            DocumentFeedback.file = previousFeedbackFile
+            ReviewCardFeedback.file = previousCardFeedbackFile
+            pdf.delete()
+            root.deleteRecursively()
+        }
+    }
 }

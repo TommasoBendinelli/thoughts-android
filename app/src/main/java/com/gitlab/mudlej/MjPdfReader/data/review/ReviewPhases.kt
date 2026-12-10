@@ -161,7 +161,9 @@ object ReviewAnswerPhases {
      */
     fun afterStart(previous: List<String>, groups: List<ReviewTagGroups.Group>, mapping: Map<String, String> = emptyMap()): List<String> {
         val beforeOnly = tagsOf(groups, ReviewTagGroups.PHASE_BEFORE, mapping)
-        return ReviewTagScales.onlySteps(previous, groups, mapping).filter { canonical(it, mapping) !in beforeOnly }
+        val beforeRanges = ReviewTagGroups.resolved(groups, mapping).filter { it.phase == ReviewTagGroups.PHASE_BEFORE && it.isRange }
+        return ReviewTagScales.onlySteps(previous, groups, mapping)
+            .filter { tag -> canonical(tag, mapping) !in beforeOnly && beforeRanges.none { ReviewTagGroups.rangeValue(it, tag) != null } }
     }
 
     /**

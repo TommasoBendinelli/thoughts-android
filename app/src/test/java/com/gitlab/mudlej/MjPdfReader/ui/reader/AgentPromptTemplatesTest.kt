@@ -48,18 +48,28 @@ class AgentPromptTemplatesTest {
         assertTrue(AgentPromptTemplates.placeholders(AgentPromptTemplates.Kind.AGENT).any { it.first == "current_review" })
     }
 
-    @Test fun theStudyModePromptNamesTheMentraFolder() {
+    @Test fun theStudyModePromptNeverWatchesTheGlassesFolders() {
+        // An edited prompt can still name the folder.
         assertEquals("Photos in /m/photos\n", AgentPromptTemplates.studyModePrompt("Photos in {mentra_folder}/photos\n", "/m"))
         val prompt = AgentPromptTemplates.studyModePrompt(AgentPromptTemplates.DEFAULT_STUDY_MODE_TEMPLATE,
             "/home/example/glasses")
         assertTrue(prompt, prompt.startsWith("Agent study mode is on in Thoughts on my phone.\n"))
-        assertTrue(prompt, prompt.contains("photos in /home/example/glasses/photos as IMG_YYYYMMDD_HHMMSS_*.jpg, videos in " +
-            "/home/example/glasses/videos as VID_YYYYMMDD_HHMMSS_*.mp4."))
-        val byDefault = AgentPromptTemplates.studyModePrompt(AgentPromptTemplates.DEFAULT_STUDY_MODE_TEMPLATE,
-            AgentPromptTemplates.DEFAULT_MENTRA_FOLDER)
-        assertTrue(byDefault, byDefault.contains("photos in ${AgentPromptTemplates.DEFAULT_MENTRA_FOLDER}/photos as "))
-        assertTrue(prompt, prompt.contains("transcribe its audio with `~/.local/bin/transcribe <video>`"))
+        // 10 Dec 2026: glasses photos come only through the app (a reply with the owner's marks, or a page); a
+        // folder watcher answered a photo meant for another session, without the circle drawn on it.
+        assertTrue(prompt, prompt.contains("the photo reaches you as my reply to one of your notes, with what I drew on it, " +
+            "or as a page I send. Never watch a folder for glasses photos or videos"))
+        for (watching in listOf("glasses/photos", "Watch both folders", "IMG_YYYYMMDD", "VID_YYYYMMDD", "transcribe",
+            "captures set to true", "{mentra_folder}")) {
+            assertFalse(watching, AgentPromptTemplates.DEFAULT_STUDY_MODE_TEMPLATE.contains(watching))
+        }
         assertFalse(prompt, prompt.contains("Copy for physical studying"))
+    }
+
+    @Test fun everyEarlierDefaultStudyModePromptIsKnown() {
+        assertEquals(7, AgentPromptTemplates.PREVIOUS_STUDY_MODE_DEFAULT_SHA256.size)
+        assertTrue(AgentPromptTemplates.isPreviousStudyModeDefault(AgentPromptTemplates.PREVIOUS_DEFAULT_STUDY_MODE_TEMPLATE))
+        assertFalse(AgentPromptTemplates.isPreviousStudyModeDefault(AgentPromptTemplates.DEFAULT_STUDY_MODE_TEMPLATE))
+        assertFalse(AgentPromptTemplates.isPreviousStudyModeDefault(AgentPromptTemplates.PREVIOUS_DEFAULT_STUDY_MODE_TEMPLATE + "x"))
     }
 
     @Test fun theStudyModePromptExplainsAndNeverGrades() {
@@ -70,25 +80,27 @@ class AgentPromptTemplatesTest {
         }
         assertTrue(prompt, prompt.contains("Explain, never grade"))
         assertTrue(prompt, prompt.contains("name it in one plain line and show the right step"))
-        assertTrue(prompt, prompt.contains("[p. N](<Library filename>.pdf#page=N), my own notes first"))
+        // Links open the line that backs a claim, not only its page (9 Dec 2026).
+        assertTrue(prompt, prompt.contains("[p. N](<Library filename>.pdf#quote=a%20few%20exact%20words&page=N)"))
+        assertTrue(prompt, prompt.contains("Link #page=N alone only for a whole figure or table. My own notes first"))
+        assertFalse(prompt, prompt.contains("Link each claim to its page"))
         assertTrue(prompt, prompt.contains("knowledge_profile"))
         assertTrue(prompt, prompt.contains("\"Answering rules for agent notes\""))
-        // Capture watching and reply watching stay.
-        assertTrue(prompt, prompt.contains("Watch both folders for the rest of this conversation"))
+        // Reply watching stays: it brings the pictures meant for this session.
         assertTrue(prompt, prompt.contains("run `~/.local/bin/thoughts-watch-replies` as a background monitor"))
         assertTrue(prompt, prompt.contains("answer each reply to your own notes"))
         assertTrue(prompt, prompt.contains("the Thoughts reply agent answers the replies no running agent covers"))
         assertTrue(prompt, prompt.contains("PAGE line"))
-        // The study session owns the glasses captures, so the Thoughts reply agent does not answer them too.
-        assertTrue(prompt, prompt.contains("call own_topic with captures set to true, a label for what we are studying, " +
+        // The study session owns its document and card, so the Thoughts reply agent leaves their pages to it.
+        assertTrue(prompt, prompt.contains("call own_topic with a label for what we are studying, " +
             "and the document (document_ids) and card (review_card_ids) we are studying, so the Thoughts reply agent " +
-            "leaves my captures to you."))
+            "leaves the pages and replies about them to you."))
         assertTrue(prompt, prompt.contains("Keep your reply watcher running (below), because the claim lasts only while you listen."))
         assertTrue(prompt, prompt.contains("When we move to another card or document, call own_topic again for it."))
         assertTrue(prompt, prompt.contains("Call release_topic when study mode ends."))
         assertTrue(prompt, prompt.contains("add `--conversation <your conversation id>`, the id you pass to own_topic"))
-        // Ownership comes before the captures it covers.
-        assertTrue(prompt.indexOf("own_topic") < prompt.indexOf("Read every new photo"))
+        // Ownership comes before the pictures it covers.
+        assertTrue(prompt.indexOf("own_topic") < prompt.indexOf("Read every picture"))
         assertFalse(AgentPromptTemplates.PREVIOUS_DEFAULT_STUDY_MODE_TEMPLATE.contains("own_topic"))
     }
 

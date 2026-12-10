@@ -211,9 +211,13 @@ class ReaderHistoryManager(
         }
     }
 
-    /** The tab is about to show a different document or reload it. */
-    fun onDocumentReset() {
-        if (keepOnDocumentReset) {
+    /**
+     * The tab is about to show a different document or reload it. A reload of the same document ([sameDocument], e.g.
+     * its newer version after a Sync) keeps the history: Back still leads where it did, to an agent note too
+     * (the first time after a note arrived with a newer version of its document, ← no longer went back to it).
+     */
+    fun onDocumentReset(sameDocument: Boolean = false) {
+        if (keepOnDocumentReset || sameDocument) {
             resetPageTracking()
             onChanged()
         } else {

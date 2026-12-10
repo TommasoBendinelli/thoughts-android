@@ -129,4 +129,40 @@ class ReviewTagGroupsSyncTest {
         assertEquals(layout(null), reviewTagGroupsOutboxPlan(withoutPhases, false, layout(null), older).upload)
         assertEquals("review_tag_phases_v1", ReviewTagGroups.PHASES_CAPABILITY)
     }
+
+    @Test fun aLayoutWithCardKindsWaitsForAServerThatKeepsThem() {
+        fun layout(kind: String?) = ReviewTagGroups.Upload("op-kinds", "2026-12-04T12:00:00.000Z", ReviewTagGroups.Layout(
+            listOf(
+                ReviewTagGroups.Group("c", "Confidence", listOf("a", "b"), scale = listOf("a", "b"), cardKind = kind),
+                ReviewTagGroups.Group("u", "Understanding", listOf("c", "d"), scale = listOf("c", "d")),
+            ),
+            "2026-12-04T12:00:00.000Z", "phone",
+        ).payload())
+        val kinds = layout("knowledge")
+        assertEquals(true, reviewTagGroupsUseCardKinds(kinds))
+        assertEquals(false, reviewTagGroupsUseCardKinds(layout(null)))
+        val without = listOf(REVIEW_TAG_GROUPS_CAPABILITY, ReviewTagGroups.SCALES_CAPABILITY, ReviewTagGroups.SECTIONS_CAPABILITY,
+            ReviewTagGroups.PHASES_CAPABILITY)
+        assertNull(reviewTagGroupsOutboxPlan(without, false, kinds, emptyList()).upload)
+        assertEquals(kinds, reviewTagGroupsOutboxPlan(without + ReviewTagGroups.CARD_KINDS_CAPABILITY, false, kinds, emptyList()).upload)
+        assertEquals(layout(null), reviewTagGroupsOutboxPlan(without, false, layout(null), emptyList()).upload)
+    }
+
+    @Test fun aLayoutWithNumberRowsWaitsForAServerThatKeepsThem() {
+        fun layout(range: ReviewTagGroups.Range?) = ReviewTagGroups.Upload("op-ranges", "2026-12-04T15:00:00.000Z", ReviewTagGroups.Layout(
+            listOf(
+                ReviewTagGroups.Group("n", "Completion", emptyList(), range = range),
+                ReviewTagGroups.Group("u", "Understanding", listOf("c", "d"), scale = listOf("c", "d")),
+            ),
+            "2026-12-04T15:00:00.000Z", "phone",
+        ).payload())
+        val numbers = layout(ReviewTagGroups.Range(0, 100, "%"))
+        assertEquals(true, reviewTagGroupsUseRanges(numbers))
+        assertEquals(false, reviewTagGroupsUseRanges(layout(null)))
+        val without = listOf(REVIEW_TAG_GROUPS_CAPABILITY, ReviewTagGroups.SCALES_CAPABILITY, ReviewTagGroups.SECTIONS_CAPABILITY,
+            ReviewTagGroups.PHASES_CAPABILITY, ReviewTagGroups.CARD_KINDS_CAPABILITY)
+        assertNull(reviewTagGroupsOutboxPlan(without, false, numbers, emptyList()).upload)
+        assertEquals(numbers, reviewTagGroupsOutboxPlan(without + ReviewTagGroups.RANGES_CAPABILITY, false, numbers, emptyList()).upload)
+        assertEquals("review_tag_ranges_v1", ReviewTagGroups.RANGES_CAPABILITY)
+    }
 }

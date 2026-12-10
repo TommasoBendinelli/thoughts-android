@@ -29,6 +29,11 @@ data class LocalAgentNoteReply(
     val photoMediaType: String? = null,
     val photoCapture: String? = null,
     /**
+     * The second and later photos (the message box's pictures, sent apart where the server takes several:
+     * [AGENT_NOTE_REPLY_PHOTO_LISTS_CAPABILITY]); their bytes are the photo files numbered from 1.
+     */
+    val morePhotos: List<AgentNoteReplyPhotoMeta> = emptyList(),
+    /**
      * What the answering agent may use, as chosen when the reply was written (an
      * [AgentNoteReplySources] API value), sent with it however late; null for replies queued
      * before the choice, which go without it.
@@ -56,6 +61,16 @@ data class LocalAgentNoteReply(
         server?.let { add("server", it.toJson()) }
         photoMediaType?.let { addProperty("photo_media_type", it) }
         photoCapture?.let { addProperty("photo_capture", it) }
+        if (morePhotos.isNotEmpty()) {
+            add("more_photos", com.google.gson.JsonArray().apply {
+                morePhotos.forEach { photo ->
+                    add(JsonObject().apply {
+                        addProperty("media_type", photo.mediaType)
+                        photo.capture?.let { addProperty("capture", it) }
+                    })
+                }
+            })
+        }
         sources?.let { addProperty("sources", it) }
     }
 
@@ -76,6 +91,10 @@ data class LocalAgentNoteReply(
             server = json.getAsJsonObjectOrNull("server")?.let { runCatching { AgentNoteReply.fromJson(it) }.getOrNull() },
             photoMediaType = json.string("photo_media_type"),
             photoCapture = json.string("photo_capture"),
+            morePhotos = json.get("more_photos")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { element ->
+                val photo = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                AgentNoteReplyPhotoMeta(photo.string("media_type") ?: return@mapNotNull null, photo.string("capture"))
+            }.orEmpty(),
             sources = json.string("sources"),
         )
     }
@@ -182,16 +201,25 @@ class AgentNoteStore(val root: File) {
 
     fun replyImageFile(replyId: String) = File(repliesDir, "${safeName(replyId)}.png")
     fun replyStrokesFile(replyId: String) = File(repliesDir, "${safeName(replyId)}.strokes.json")
-    fun replyPhotoFile(replyId: String) = File(repliesDir, "${safeName(replyId)}.photo")
+    /** The reply's photo file: its first photo for [position] 0, else its [LocalAgentNoteReply.morePhotos]' (from 1). */
+    fun replyPhotoFile(replyId: String, position: Int = 0) =
+        File(repliesDir, "${safeName(replyId)}.photo" + if (position == 0) "" else position.toString())
     private fun replyMetaFile(replyId: String) = File(repliesDir, "${safeName(replyId)}.json")
 
     /** Queues a reply: the image, strokes and photo first, then its metadata, which makes it visible. */
-    fun queueReply(reply: LocalAgentNoteReply, image: ByteArray, strokesJson: String?, photo: ByteArray? = null) = synchronized(LOCK) {
+    fun queueReply(
+        reply: LocalAgentNoteReply, image: ByteArray, strokesJson: String?, photo: ByteArray? = null,
+        morePhotos: List<ByteArray> = emptyList(),
+    ) = synchronized(LOCK) {
         require((photo == null) == (reply.photoMediaType == null)) { "A photo needs its media type, and only then" }
+        require(morePhotos.size == reply.morePhotos.size && (morePhotos.isEmpty() || photo != null)) {
+            "More photos need their media types, and a first photo"
+        }
         repliesDir.mkdirs()
         writeAtomically(replyImageFile(reply.replyId), image)
         strokesJson?.let { writeAtomically(replyStrokesFile(reply.replyId), it.toByteArray()) }
         photo?.let { writeAtomically(replyPhotoFile(reply.replyId), it) }
+        morePhotos.forEachIndexed { index, bytes -> writeAtomically(replyPhotoFile(reply.replyId, index + 1), bytes) }
         writeAtomically(replyMetaFile(reply.replyId), reply.toJson().toString().toByteArray())
     }
 
@@ -252,6 +280,7 @@ class AgentNoteStore(val root: File) {
         replyImageFile(replyId).delete()
         replyStrokesFile(replyId).delete()
         replyPhotoFile(replyId).delete()
+        for (position in 1 until MAX_REPLY_PHOTOS) replyPhotoFile(replyId, position).delete()
     }
 
     // --- files ---

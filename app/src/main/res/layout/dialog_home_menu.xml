@@ -135,8 +135,9 @@
 
 
 
+        <!-- Comments: once a tab, now here; Agent notes moved next to the title. -->
         <LinearLayout
-            android:id="@+id/agentNotesRow"
+            android:id="@+id/commentsRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="?attr/selectableItemBackground"
@@ -151,25 +152,16 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:importantForAccessibility="no"
-                android:src="@drawable/ic_agent_note_outline"
+                android:src="@drawable/ic_comment"
                 app:tint="?attr/colorPrimary" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="20dp"
-                android:text="@string/agent_notes"
+                android:text="@string/home_tab_annotations"
                 android:textAppearance="?attr/textAppearanceBodyLarge"
                 android:textColor="?attr/colorOnSurface" />
-
-            <View
-                android:id="@+id/agentNotesRowDot"
-                android:layout_width="10dp"
-                android:layout_height="10dp"
-                android:layout_marginStart="12dp"
-                android:background="@drawable/agent_notes_dot"
-                android:importantForAccessibility="no"
-                android:visibility="gone" />
         </LinearLayout>
 
         <!-- Without push, Instant notes keeps the phone listening for notes. With push there is nothing

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Written for Thoughts. License is GPLv3. -->
 <!-- A comment's pictures (document-feedback.md section 12): a row of thumbnails, each with a remove
-     cross, and Add picture (the camera or the gallery). Shown only for document feedback. -->
+     cross, Add picture (the camera or the gallery) and Glasses (the smart glasses' camera). Shown only for document feedback. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -24,12 +24,28 @@
             android:orientation="horizontal" />
     </HorizontalScrollView>
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/feedbackAddPicture"
-        style="@style/Widget.Material3.Button.TextButton.Icon"
+    <!-- Add picture, and Glasses: a picture taken with the smart glasses (shown when their camera is set up). -->
+    <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="-12dp"
-        android:text="@string/feedback_picture_add"
-        app:icon="@drawable/ic_add_photo" />
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/feedbackAddPicture"
+            style="@style/Widget.Material3.Button.TextButton.Icon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="-12dp"
+            android:text="@string/feedback_picture_add"
+            app:icon="@drawable/ic_add_photo" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/feedbackGlassesPicture"
+            style="@style/Widget.Material3.Button.TextButton.Icon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/feedback_picture_glasses"
+            android:visibility="gone"
+            app:icon="@drawable/ic_photo_camera" />
+    </LinearLayout>
 </LinearLayout>

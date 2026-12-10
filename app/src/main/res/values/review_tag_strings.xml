@@ -98,6 +98,11 @@
     <string name="review_before_summary">Before: %1$s · Tap to change</string>
     <string name="review_before_summary_note">Before: %1$s — %2$s · Tap to change</string>
     <string name="review_before_nothing">nothing picked</string>
+    <!-- A number row of the before step (e.g. Completion 0-100%%) before a value is picked, and its menu item that unsets it. -->
+    <string name="review_range_unset">Not set</string>
+    <string name="review_range_clear">Clear</string>
+    <!-- The box of a free-text row in the before step (e.g. a project card\'s Goal); %1$s is the row\'s name. -->
+    <string name="review_before_text_hint">%1$s…</string>
     <!-- The card shown was answered on another device (its before step is shared live); the review goes on. -->
     <string name="review_answered_elsewhere">Answered on another device</string>
     <!-- The agent's recall prediction, shown once the answer is shown. -->

@@ -27,8 +27,8 @@ import kotlin.math.hypot
  * Shows an agent note's image fit to width and lets one finger draw on it (pen, highlighter, or a
  * stroke eraser) while two fingers pan and zoom (1x to 6x). Touches are mapped through the inverse
  * view matrix, so every stroke is stored in image pixels. In [readOnly] mode one finger pans. In
- * [Mode.SCROLL] one finger pans too, and pressing still for a moment and then dragging highlights
- * (as selecting text does in a reader). In [Mode.NUMBER] a tap drops the next numbered marker
+ * [Mode.SCROLL] one finger pans too and never draws (a finger held still before a
+ * drag used to start a highlighter stroke, made by accident while reading). In [Mode.NUMBER] a tap drops the next numbered marker
  * (1, 2, 3, ...) and a drag pans. A tap that does not move in [Mode.SCROLL] or [readOnly] on one of
  * the note's [links] opens it (through [Listener.onLinkTapped]).
  */
@@ -79,12 +79,9 @@ class AnnotationCanvasView @JvmOverloads constructor(
     private val eraserRadiusPx = 14f * density
     /** A [Mode.NUMBER] touch that moves less than this is a tap (a marker); more is a pan. */
     private val tapSlopPx = 10f * density
-    /** In [Mode.SCROLL], a finger held this long without moving starts a highlighter stroke. */
-    private val holdToHighlightMs = 300L
     /** A tap this close to a link (on screen) still opens it, so small references are easy to hit. */
     private val linkSlopPx = 10f * density
-    private val holdToHighlight = Runnable { startHeldHighlight() }
-    /** The tool of the stroke in progress: the mode's, or the highlighter for a hold in [Mode.SCROLL]. */
+    /** The tool of the stroke in progress: the mode's. */
     private var strokeTool = AnnotationTool.PEN
 
     private var userScale = 1f
@@ -247,11 +244,8 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 gesture = when {
                     // A pan, or a tap on a link: decided when the finger moves or lifts.
                     readOnly -> Gesture.PRESS
-                    // A pan, or a highlight if the finger stays put: decided when it moves or the hold ends.
-                    mode == Mode.SCROLL -> {
-                        postDelayed(holdToHighlight, holdToHighlightMs)
-                        Gesture.PRESS
-                    }
+                    // A pan, or a tap on a link: decided when the finger moves or lifts.
+                    mode == Mode.SCROLL -> Gesture.PRESS
                     // A tap or a pan: decided when the finger moves or lifts.
                     mode == Mode.NUMBER -> Gesture.MARK
                     mode == Mode.ERASER -> {
@@ -270,7 +264,6 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 invalidate()
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                removeCallbacks(holdToHighlight)
                 if (event.pointerCount == 2) {
                     // A second finger: the stroke in progress was the start of a pan or zoom.
                     finishGesture(commit = gesture == Gesture.ERASE)
@@ -302,7 +295,6 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 Gesture.MARK, Gesture.PRESS -> {
                     val index = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: return true
                     if (hypot(event.getX(index) - downTouchX, event.getY(index) - downTouchY) > tapSlopPx) {
-                        removeCallbacks(holdToHighlight)
                         // A drag: pan from where the finger went down, so the image follows it.
                         gesture = Gesture.PAN
                         offsetX += event.getX(index) - lastTouchX
@@ -341,31 +333,17 @@ class AnnotationCanvasView @JvmOverloads constructor(
                 }
             }
             MotionEvent.ACTION_UP -> {
-                removeCallbacks(holdToHighlight)
                 if (gesture == Gesture.MARK) addMarker()
                 if (gesture == Gesture.PRESS) linkAt(downTouchX, downTouchY)?.let(::tapLink)
                 finishGesture(commit = true)
                 gesture = Gesture.NONE
             }
             MotionEvent.ACTION_CANCEL -> {
-                removeCallbacks(holdToHighlight)
                 finishGesture(commit = gesture == Gesture.ERASE)
                 gesture = Gesture.NONE
             }
         }
         return true
-    }
-
-    /** The finger stayed put in [Mode.SCROLL]: the touch becomes a highlighter stroke from where it went down. */
-    private fun startHeldHighlight() {
-        if (gesture != Gesture.PRESS || mode != Mode.SCROLL || readOnly || document == null) return
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        strokeTool = AnnotationTool.HIGHLIGHTER
-        val point = toImage(downTouchX, downTouchY)
-        builder = StrokePointsBuilder().also { it.add(point[0], point[1]) }
-        livePoints = builder?.snapshot()
-        gesture = Gesture.DRAW
-        invalidate()
     }
 
     /** The link under the screen point ([x], [y]), with [linkSlopPx] around each, or null. */
@@ -388,7 +366,6 @@ class AnnotationCanvasView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         removeCallbacks(releaseLink)
-        removeCallbacks(holdToHighlight)
         super.onDetachedFromWindow()
     }
 

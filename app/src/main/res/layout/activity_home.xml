@@ -30,12 +30,61 @@
 
             <TextView
                 android:id="@+id/homeTitle"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:text="@string/mj_app_name"
                 android:textAppearance="?attr/textAppearanceTitleLarge"
                 android:textColor="?attr/colorOnSurface" />
+
+            <!-- Agent notes, next to the title: black as the other icons; its drawing sits low in
+                 its square, so it is raised 0.5dp, about 1dp under the other icons' line, in line with the title (the
+                 user found 1.5dp too high); its blue dot says a new note waits (AgentNoteUnseen). -->
+            <FrameLayout
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="4dp">
+
+                <androidx.appcompat.widget.AppCompatImageButton
+                    android:id="@+id/homeAgentNotesButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/agent_notes"
+                    android:paddingHorizontal="12dp"
+                    android:paddingTop="11.5dp"
+                    android:paddingBottom="12.5dp"
+                    android:src="@drawable/ic_agent_note_outline"
+                    app:tint="?attr/colorOnSurface" />
+
+                <View
+                    android:id="@+id/homeAgentNotesDot"
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/agent_notes_dot"
+                    android:importantForAccessibility="no"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <!-- The viewer (instead of the PDF button at the bottom right of the Library). -->
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/homeViewerButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/home_open_pdf_viewer"
+                android:paddingHorizontal="12dp"
+                android:paddingTop="11dp"
+                android:paddingBottom="13dp"
+                android:src="@drawable/ic_home_viewer"
+                app:tint="?attr/colorOnSurface" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/homeSearchButton"
@@ -58,32 +107,15 @@
                 android:src="@drawable/ic_refresh"
                 app:tint="?attr/colorPrimary" />
 
-            <!-- The menu holds Agent notes: its dot says a new note waits (AgentNoteUnseen). -->
-            <FrameLayout
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/homeMenuButton"
                 android:layout_width="48dp"
-                android:layout_height="48dp">
-
-                <androidx.appcompat.widget.AppCompatImageButton
-                    android:id="@+id/homeMenuButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/home_menu_title"
-                    android:padding="12dp"
-                    android:src="@drawable/ic_more_vert"
-                    app:tint="?attr/colorOnSurface" />
-
-                <View
-                    android:id="@+id/homeMenuAgentNotesDot"
-                    android:layout_width="10dp"
-                    android:layout_height="10dp"
-                    android:layout_gravity="top|end"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/agent_notes_dot"
-                    android:importantForAccessibility="no"
-                    android:visibility="gone" />
-            </FrameLayout>
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/home_menu_title"
+                android:padding="12dp"
+                android:src="@drawable/ic_more_vert"
+                app:tint="?attr/colorOnSurface" />
             </LinearLayout>
 
             <LinearLayout
@@ -139,15 +171,14 @@
             app:navigationIcon="@drawable/ic_close"
             app:navigationIconTint="?attr/colorOnSurface" />
 
+        <!-- Icons only: Diary, To-dos, Library, Review, spread over the width. -->
         <com.google.android.material.tabs.TabLayout
             android:id="@+id/homeTabs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            app:tabGravity="center"
+            app:tabGravity="fill"
             app:tabMinWidth="0dp"
-            app:tabMode="scrollable"
-            app:tabPaddingEnd="10dp"
-            app:tabPaddingStart="10dp" />
+            app:tabMode="fixed" />
 
     </com.google.android.material.appbar.AppBarLayout>
 
@@ -184,14 +215,39 @@
         android:contentDescription="@string/note_add"
         app:srcCompat="@drawable/ic_library_add" />
 
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/openPdfFab"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|end"
-        android:layout_margin="16dp"
-        android:contentDescription="@string/home_open_pdf"
-        app:srcCompat="@drawable/ic_open_pdf" />
+    <!-- Comments, from the menu (no longer a tab), over the tabs as Comment issues is. -->
+    <androidx.coordinatorlayout.widget.CoordinatorLayout
+        android:id="@+id/commentsPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="?attr/colorSurface"
+        android:clickable="true"
+        android:elevation="16dp"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fitsSystemWindows="true"
+            android:orientation="vertical">
+
+            <com.google.android.material.appbar.MaterialToolbar
+                android:id="@+id/commentsToolbar"
+                android:layout_width="match_parent"
+                android:layout_height="?attr/actionBarSize"
+                app:navigationContentDescription="@string/intro_back"
+                app:navigationIcon="@drawable/ic_review_columns_back"
+                app:navigationIconTint="?attr/colorOnSurface"
+                app:title="@string/home_tab_annotations" />
+
+            <FrameLayout
+                android:id="@+id/commentsContainer"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+        </LinearLayout>
+    </androidx.coordinatorlayout.widget.CoordinatorLayout>
 
     <!-- "Comment issues" from the Sync dialog, over the tabs; it has its own snackbars. -->
     <androidx.coordinatorlayout.widget.CoordinatorLayout

@@ -229,6 +229,13 @@ data class AgentNoteWake(
     val sessionState: String? = null,
     val label: String? = null,
     val fallbackAt: String? = null,
+    /** The session's id (its waker's sessions list gives its kind of agent). */
+    val conversationId: String? = null,
+    /**
+     * No session can answer (the study session is not running): the server's waker starts a new
+     * study session for it, so nothing goes to a session that cannot answer.
+     */
+    val newSession: Boolean = false,
 ) {
     val willBeWoken: Boolean get() = state == WILL_BE_WOKEN
 
@@ -265,6 +272,9 @@ data class AgentNoteWake(
                 sessionState = json.string("session_state"),
                 label = text("label"),
                 fallbackAt = json.string("fallback_at"),
+                conversationId = json.string("conversation_id")?.takeIf(String::isNotBlank),
+                newSession = role == AgentNoteCoverer.RESPONDER &&
+                    json.get("new_session")?.takeIf { it.isJsonPrimitive }?.asBoolean == true,
             )
         }
     }
@@ -298,6 +308,15 @@ data class AgentNoteListeningAnswer(
         )
     }
 }
+
+/** The server takes several photos with a reply (`photos`), each kept apart for the agent. */
+const val AGENT_NOTE_REPLY_PHOTO_LISTS_CAPABILITY = "agent_note_reply_photo_lists_v1"
+
+/** At most this many photos go with one reply (the server's limit). */
+const val MAX_REPLY_PHOTOS = 8
+
+/** A queued reply's second or later photo: its media type and where it came from (its bytes are a file). */
+data class AgentNoteReplyPhotoMeta(val mediaType: String, val capture: String?)
 
 /** The server capability for choosing who answers a note (`answer_by`, `candidates`, the PUT). */
 const val AGENT_NOTE_ANSWER_BY_CAPABILITY = "agent_note_answer_by_v1"
@@ -386,8 +405,11 @@ data class AgentNote(
     /** Rectangles of the image that open a source when tapped (servers before agent_note_links_v1: none). */
     val links: List<AgentNoteLink> = emptyList(),
 ) {
-    /** "claude" or "codex": the conversation that sent the note (`origin.conversation_agent`), or null. */
+    /** "claude", "codex" or "antigravity": the conversation that sent the note (`origin.conversation_agent`), or null. */
     val conversationAgent: String? get() = origin?.string("conversation_agent")?.takeIf(String::isNotBlank)
+
+    /** The title of the conversation that sent the note (`origin.conversation_title`), or null. */
+    val conversationTitle: String? get() = origin?.string("conversation_title")?.trim()?.takeIf(String::isNotEmpty)
 
     /** Link of the conversation that sent the note (`origin.conversation_url`, spec 3.6 form only), or null. */
     val conversationUrl: String? get() = origin?.string("conversation_url")?.takeIf(AgentProposals::validConversationUrl)
@@ -405,12 +427,30 @@ data class AgentNote(
      * a new study session's start. It is for the agent, so no list shows it and the arrows never step onto it.
      */
     val isCopyForAgentPage: Boolean
-        get() = isPhonePage && origin?.get("copy_for_agent")?.let { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean } == true
+        get() = isPhonePage && !isSessionPicture &&
+            origin?.get("copy_for_agent")?.let { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean } == true
+    /**
+     * A glasses picture that starts a new agent note session (`origin.session_picture`, with start_session):
+     * the first note of the session, drawn on before Send. Listed like the user's other pages, and shown
+     * with their own comment (`origin.comment`), not the session's prompt its message carries.
+     */
+    val isSessionPicture: Boolean
+        get() = isPhonePage && origin?.get("session_picture")?.let { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean } == true
+    /** A blank page that starts a session (Start without a picture: `origin.card`), a session picture of its own kind. */
+    val isSessionCard: Boolean
+        get() = isSessionPicture && origin?.get("card")?.let { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean } == true
+    /** The text shown with the note: the user's comment on a session picture, else the message. */
+    val shownMessage: String? get() = if (isSessionPicture) origin?.string("comment") else message
     /**
      * A reading overlay mark's note (`origin.kind` "overlay_mark", agent-notes.md "Mark notes"): opened
      * from its mark's popup only, so no list of notes shows it.
      */
     val isOverlayMark: Boolean get() = origin?.string("kind") == OVERLAY_MARK
+    /**
+     * The note this one corrects (`origin.replaces_note_id`, set by the Mac's send_note, which deletes that note
+     * on the server): the phone drops its copy when this one arrives (duplicate agent notes).
+     */
+    val replacesNoteId: String? get() = origin?.string("replaces_note_id")?.takeIf { it.isNotBlank() && it != noteId }
     /** A page note still only on this phone: Send has not created it on the server yet. */
     val isUnsentPhonePage: Boolean get() = isPhonePage && imageUrl.isBlank() && sequence == 0L
     /**

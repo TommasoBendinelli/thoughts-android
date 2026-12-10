@@ -41,6 +41,14 @@
         android:visible="false"
         />
 
+    <!-- A newer version of the PDF is ready (as on the Mac): shown only then. -->
+    <item
+        android:id="@+id/newerVersionOption"
+        android:icon="@drawable/ic_refresh_newer"
+        android:title="@string/reader_newer_version_reload"
+        android:visible="false"
+        app:showAsAction="always" />
+
     <item
         android:id="@+id/readerActionsOption"
         android:orderInCategory="5"

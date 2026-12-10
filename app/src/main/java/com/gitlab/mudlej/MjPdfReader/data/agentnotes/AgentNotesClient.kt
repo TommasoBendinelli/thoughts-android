@@ -64,6 +64,22 @@ interface AgentNotesApi {
         photo: AgentNoteReplyPhotoUpload?,
         sources: String?,
     ): AgentNoteReply = postReply(noteId, replyId, imageBytes, mediaType, strokesJson, message, photo)
+    /**
+     * A reply with [photos] in order: several go as `photos` ([AGENT_NOTE_REPLY_PHOTO_LISTS_CAPABILITY]); one or none
+     * is the plain post.
+     */
+    fun postReplyWithPhotos(
+        noteId: String,
+        replyId: String,
+        imageBytes: ByteArray,
+        mediaType: String,
+        strokesJson: String?,
+        message: String?,
+        photos: List<AgentNoteReplyPhotoUpload>,
+        sources: String?,
+    ): AgentNoteReply =
+        if (photos.size <= 1) postReply(noteId, replyId, imageBytes, mediaType, strokesJson, message, photos.firstOrNull(), sources)
+        else throw UnsupportedOperationException("photos")
     fun delete(noteId: String)
     /** Whether an agent listens for replies to [noteId] right now; UNKNOWN on a server that cannot tell. */
     fun listening(noteId: String): AgentNoteListening = listeningAnswer(noteId).state
@@ -81,6 +97,11 @@ interface AgentNotesApi {
     /** Creates a note from this phone (a page sent to the agent); the same [note] again is idempotent. */
     fun createNote(note: AgentNote, imageBytes: ByteArray, strokeCount: Int): AgentNote =
         throw UnsupportedOperationException("createNote")
+    /**
+     * Every reply waker seen lately with the sessions it can wake (`GET /v1/agent-notes/wakers`, server
+     * `agent_note_wakers_v1`): whom Send to agent can send a document to ([SendToAgent.recipients]).
+     */
+    fun wakers(): JsonObject = throw UnsupportedOperationException("wakers")
 }
 
 /** The server answered with an HTTP error; [errorCode] is its `error_code` when it sent one. */
@@ -203,8 +224,19 @@ class AgentNotesClient(
         message: String?,
         photo: AgentNoteReplyPhotoUpload?,
         sources: String?,
+    ): AgentNoteReply = postReplyWithPhotos(noteId, replyId, imageBytes, mediaType, strokesJson, message, listOfNotNull(photo), sources)
+
+    override fun postReplyWithPhotos(
+        noteId: String,
+        replyId: String,
+        imageBytes: ByteArray,
+        mediaType: String,
+        strokesJson: String?,
+        message: String?,
+        photos: List<AgentNoteReplyPhotoUpload>,
+        sources: String?,
     ): AgentNoteReply {
-        // Streamed: the base64 of a large PNG (and of the photo) is written straight into the request.
+        // Streamed: the base64 of a large PNG (and of the photos) is written straight into the request.
         val prefix = buildString {
             append("{\"reply_id\":").append(JsonPrimitive(replyId))
             message?.takeIf(String::isNotBlank)?.let { append(",\"message\":").append(JsonPrimitive(it)) }
@@ -213,16 +245,22 @@ class AgentNotesClient(
             strokesJson?.let { append(",\"strokes\":").append(JsonParser.parseString(it).toString()) }
             append(",\"image\":{\"media_type\":").append(JsonPrimitive(mediaType)).append(",\"data_base64\":\"")
         }.toByteArray(StandardCharsets.UTF_8)
-        val middle = photo?.let {
+        // One photo goes as "photo", as to every server; several as "photos", in order.
+        val middles = photos.mapIndexed { index, it ->
             buildString {
-                append("\"},\"photo\":{\"media_type\":").append(JsonPrimitive(it.mediaType))
+                append(when {
+                    photos.size == 1 -> "\"},\"photo\":{"
+                    index == 0 -> "\"},\"photos\":[{"
+                    else -> "\"},{"
+                })
+                append("\"media_type\":").append(JsonPrimitive(it.mediaType))
                 it.capture?.let { capture -> append(",\"capture\":").append(JsonPrimitive(capture)) }
                 append(",\"data_base64\":\"")
             }.toByteArray(StandardCharsets.UTF_8)
         }
-        val suffix = "\"}}".toByteArray(StandardCharsets.UTF_8)
+        val suffix = (if (photos.size > 1) "\"}]}" else "\"}}").toByteArray(StandardCharsets.UTF_8)
         val base64Length = 4L * ((imageBytes.size + 2) / 3) +
-            (photo?.let { (middle?.size ?: 0) + 4L * ((it.bytes.size + 2) / 3) } ?: 0L)
+            photos.indices.sumOf { middles[it].size + 4L * ((photos[it].bytes.size + 2) / 3) }
         val length = prefix.size + base64Length + suffix.size
         val json = request(
             "POST",
@@ -233,8 +271,8 @@ class AgentNotesClient(
                 val encoder = Base64.getEncoder().wrap(NonClosingOutputStream(output))
                 encoder.write(imageBytes)
                 encoder.close()
-                if (photo != null && middle != null) {
-                    output.write(middle)
+                photos.forEachIndexed { index, photo ->
+                    output.write(middles[index])
                     val photoEncoder = Base64.getEncoder().wrap(NonClosingOutputStream(output))
                     photoEncoder.write(photo.bytes)
                     photoEncoder.close()
@@ -265,6 +303,8 @@ class AgentNotesClient(
             requestJson("PUT", "$BASE_PATH/${segment(noteId)}/answer-by", body = body, label = "answer-by"),
         )
     }
+
+    override fun wakers(): JsonObject = requestJson("GET", "/v1/agent-notes/wakers", label = "wakers")
 
     override fun capabilities(): Set<String> =
         requestJson("GET", "/v1/health", label = "capabilities").get("capabilities")

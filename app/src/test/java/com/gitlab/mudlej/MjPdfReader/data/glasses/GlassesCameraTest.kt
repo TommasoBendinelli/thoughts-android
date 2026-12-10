@@ -91,7 +91,8 @@ class GlassesCameraTest {
         assertEquals("IMG_20261111_170138_123_ab12", photo.capture)
         assertArrayEquals(jpeg, photo.bytes)
         assertEquals("image/jpeg", photo.mediaType)
-        assertTrue(glasses.paths.contains("/api/take-picture"))
+        // The sharp tier: a screen or a page stays readable (6 Dec 2026).
+        assertTrue(glasses.paths.contains("/api/take-picture?size=high"))
         assertTrue(glasses.paths.none { it.contains("165900") })
     }
 

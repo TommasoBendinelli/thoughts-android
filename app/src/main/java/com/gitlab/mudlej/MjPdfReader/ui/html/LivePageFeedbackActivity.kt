@@ -161,7 +161,7 @@ class LivePageFeedbackActivity : AppCompatActivity() {
     /**
      * The feedback editor for a new comment on the passage (DocumentFeedbackController's, for a new
      * record): the four kinds, [kind] chosen, none for Feedback (then Like or Dislike is saved with or
-     * without text); [capture] is its first picture.
+     * without text), or for Question… and Comment… that kind only; [capture] is its first picture.
      */
     private fun showEditor(request: LivePageFeedbackRequest, capture: DocumentFeedback.Picture?, kind: Kind?) {
         val editor = DialogReviewFeedbackBinding.inflate(layoutInflater)
@@ -204,12 +204,32 @@ class LivePageFeedbackActivity : AppCompatActivity() {
             it == R.id.reviewFeedbackLike || it == R.id.reviewFeedbackDislike
         }
         editor.reviewFeedbackCommentLayout.hint = getString(R.string.review_feedback_comment_hint_any)
+        // Feedback: Like or Dislike only, no quote but where the feedback goes; the star follows Like.
+        if (kind == null) {
+            editor.reviewFeedbackQuestion.visibility = View.GONE
+            editor.reviewFeedbackOther.visibility = View.GONE
+            editor.reviewFeedbackQuote.text = getString(R.string.review_feedback_goes_to_agents)
+            editor.reviewFeedbackQuote.setTypeface(null, android.graphics.Typeface.NORMAL)
+            editor.reviewFeedbackPolarity.addOnButtonCheckedListener { _, checkedId, isChecked ->
+                if (isChecked) star.follow(checkedId == R.id.reviewFeedbackLike)
+            }
+        }
+        // Question… or Comment…: that kind only, without the four kinds.
+        if (kind != null) {
+            editor.reviewFeedbackPolarity.visibility = View.GONE
+            if (kind == Kind.QUESTION) editor.reviewFeedbackCommentLayout.hint = getString(R.string.review_feedback_question_hint)
+        }
         editor.reviewFeedbackComment.filters = arrayOf(InputFilter.LengthFilter(ReviewCardFeedback.MAX_COMMENT_LENGTH))
         val pictures = pictureSources.strip(editor.reviewFeedbackPictures, listOfNotNull(capture))
+        com.gitlab.mudlej.MjPdfReader.ui.reader.compactFeedbackEditorWhileTyping(editor)
         editor.reviewFeedbackChangePassage.visibility = View.GONE
         editor.reviewFeedbackActions.visibility = View.GONE
         val builder = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.review_feedback_title)
+            .setTitle(when (kind) {
+                Kind.QUESTION -> R.string.review_feedback_question_title
+                Kind.OTHER -> R.string.review_feedback_comment_title
+                else -> R.string.review_feedback_title
+            })
             .setView(editor.root)
         // Feedback asks for a kind: Done keeps the editor open with text but no choice, and says so.
         if (chooseFirst) builder.setPositiveButton(R.string.review_feedback_done, null)

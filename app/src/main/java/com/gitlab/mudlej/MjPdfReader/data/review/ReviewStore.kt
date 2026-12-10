@@ -1154,6 +1154,14 @@ class ReviewStore(
     fun suggestedInterval(cardId: String): ReviewInterval =
         snapshotForCard(cardId).histories[cardId]?.suggestedInterval ?: ReviewInterval.suggested(null, null)
 
+    /** Every event of the card's history: a project card's diary reads its answers in effect from it ([ReviewProgress]). */
+    fun historyEntries(cardId: String): List<ReviewHistoryEntry> =
+        snapshotForCard(cardId).histories[cardId]?.entries.orEmpty()
+
+    /** The group notes of the card's answer in effect: a free-text row's last text (the project card's Goal). */
+    fun currentGroupNotes(cardId: String): Map<String, String> =
+        reviewCurrentGroupNotes(snapshotForCard(cardId).histories[cardId]?.entries.orEmpty())
+
     /** The card's current tags and interval, for showing next to the answer bar; a review starts with these tags. */
     fun currentReviewState(cardId: String): Pair<List<String>?, ReviewInterval?> =
         snapshotForCard(cardId).histories[cardId].let { history ->

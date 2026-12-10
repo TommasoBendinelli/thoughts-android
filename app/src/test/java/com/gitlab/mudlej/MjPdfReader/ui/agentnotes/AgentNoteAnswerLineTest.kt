@@ -39,10 +39,12 @@ class AgentNoteAnswerLineTest {
         R.string.agent_note_wake_woken to "%1\$s will be woken on %2\$s",
         R.string.agent_note_wake_fallback_woken to "%1\$s will be woken",
         R.string.agent_note_wake_busy to "%1\$s answers when it finishes its current task",
+        R.string.agent_note_wake_new_session to "No study session is running · a new session will start",
         R.string.agent_note_wake_offline to "%1\$s is offline; the study session answers at %2\$s if it is still offline",
         R.string.agent_note_wake_offline_later to "%1\$s is offline; the study session answers later if it is still offline",
         R.string.agent_note_answered_by to "Answered by: %1\$s",
         R.string.agent_note_answered_by_nobody to "nobody is listening",
+        R.string.agent_note_answerer_nobody to "No agent is listening",
     )
     private val string: (Int, Array<out Any>) -> String = { id, args -> String.format(strings.getValue(id), *args) }
 
@@ -66,22 +68,51 @@ class AgentNoteAnswerLineTest {
     private val macAsleep = onTheMac.copy(state = AgentNoteWake.WAKER_OFFLINE, fallbackAt = "2026-11-15T02:14:00.123456Z")
 
     @Test
-    fun theChipOverTheCommentSaysWhoAnswers() {
-        fun chip(answer: AgentNoteListeningAnswer?) = agentNoteAnsweredByChipText(answer, string)
-        // Automatic: whoever listens now, else the session a waker wakes.
-        assertEquals("Answered by: the agent that sent it",
+    fun theChipOverTheCommentNamesWhoAnswersWithItsAgent() {
+        val kinds = mapOf("c-2" to AgentKind.CODEX, "s-gemini" to AgentKind.GEMINI)
+        fun chip(answer: AgentNoteListeningAnswer?, title: String? = null, agent: AgentKind? = null) =
+            agentNoteAnswererChip(answer, title, agent, { kinds[it] }, string)
+        // No "Answered by:" any more: the name alone, the agent as a symbol.
+        assertEquals(AgentNoteAnswererChip("The agent that sent it", null),
             chip(AgentNoteListeningAnswer(AgentNoteListening.LISTENING, sender.coverer)))
-        assertEquals("Answered by: Chapter draft", chip(AgentNoteListeningAnswer(AgentNoteListening.NOT_LISTENING, wake = onTheMac)))
-        assertEquals("Answered by: The study session", chip(AgentNoteListeningAnswer(AgentNoteListening.NOT_LISTENING, wake = fallback)))
-        // A chosen agent is named as chosen, listening or not.
-        assertEquals("Answered by: Course notes agent",
+        // The note says which conversation sent it: its title and its agent.
+        assertEquals(AgentNoteAnswererChip("Example figure exploration", AgentKind.CLAUDE),
+            chip(AgentNoteListeningAnswer(AgentNoteListening.LISTENING, sender.coverer), "Example figure  exploration", AgentKind.CLAUDE))
+        assertEquals(AgentNoteAnswererChip("Chapter draft", AgentKind.CODEX),
+            chip(AgentNoteListeningAnswer(AgentNoteListening.NOT_LISTENING, wake = onTheMac), agent = AgentKind.CODEX))
+        // The study session is a Claude session, whatever the note's agent.
+        assertEquals(AgentNoteAnswererChip("The study session", AgentKind.CLAUDE),
+            chip(AgentNoteListeningAnswer(AgentNoteListening.NOT_LISTENING, wake = fallback), agent = AgentKind.GEMINI))
+        assertEquals(AgentNoteAnswererChip("The study session", AgentKind.CLAUDE),
+            chip(AgentNoteListeningAnswer(AgentNoteListening.LISTENING, replyAgent.coverer)))
+        // A topic owner's session: its agent from the wakers' sessions, else Claude.
+        assertEquals(AgentNoteAnswererChip("Course notes agent", AgentKind.CODEX),
             chip(AgentNoteListeningAnswer(AgentNoteListening.LISTENING, sender.coverer, answerBy = owner)))
-        assertEquals("Answered by: Course notes agent",
-            chip(AgentNoteListeningAnswer(AgentNoteListening.NOT_LISTENING, answerBy = owner.copy(live = false))))
-        assertEquals("Answered by: nobody is listening", chip(AgentNoteListeningAnswer(AgentNoteListening.NOT_LISTENING)))
+        assertEquals(AgentNoteAnswererChip("Course notes agent", AgentKind.CLAUDE),
+            chip(AgentNoteListeningAnswer(AgentNoteListening.NOT_LISTENING, answerBy = owner.copy(conversationId = "c-9", live = false))))
+        assertEquals(AgentNoteAnswererChip("Notes on Gemini", AgentKind.GEMINI), chip(AgentNoteListeningAnswer(
+            AgentNoteListening.NOT_LISTENING,
+            wake = AgentNoteWake(AgentNoteWake.WILL_BE_WOKEN, AgentNoteCoverer.OWNER, "mac", "Notes on Gemini", conversationId = "s-gemini"),
+        )))
+        // A sender's session the waker names without a title: the note's own title for it.
+        assertEquals(AgentNoteAnswererChip("Example figure exploration", AgentKind.CLAUDE), chip(
+            AgentNoteListeningAnswer(AgentNoteListening.NOT_LISTENING, wake = onTheMac.copy(title = null)),
+            "Example figure exploration", AgentKind.CLAUDE,
+        ))
+        assertEquals(AgentNoteAnswererChip("No agent is listening", null), chip(AgentNoteListeningAnswer(AgentNoteListening.NOT_LISTENING)))
         // Nothing to say yet, or a server that cannot tell: no chip.
         assertNull(chip(null))
         assertNull(chip(AgentNoteListeningAnswer.UNKNOWN))
+    }
+
+    @Test
+    fun aSessionKindIsAnAgent() {
+        assertEquals(AgentKind.CODEX, AgentKind.of("codex"))
+        assertEquals(AgentKind.GEMINI, AgentKind.of("antigravity"))
+        assertEquals(AgentKind.CLAUDE, AgentKind.of("remote_control"))
+        assertEquals(AgentKind.CLAUDE, AgentKind.of("claude"))
+        assertNull(AgentKind.of(""))
+        assertNull(AgentKind.of(null))
     }
 
     @Test
@@ -245,6 +276,16 @@ class AgentNoteAnswerLineTest {
     }
 
     @Test
+    fun withNoStudySessionRunningTheLineSaysANewOneStarts() {
+        // Agent Study's process had been killed while the line still said "Agent Study will be woken" (8 Dec 2026).
+        val fresh = AgentNoteWake(AgentNoteWake.WILL_BE_WOKEN, AgentNoteCoverer.RESPONDER, "example-server", newSession = true)
+        val started = line(AgentNoteListeningAnswer(AgentNoteListening.LISTENING, replyAgent.coverer, wake = fresh))!!
+        assertEquals("No study session is running · a new session will start", started.text)
+        assertEquals(AgentNoteAnswerMark.WOKEN, started.mark)
+        assertFalse(started.warning)
+    }
+
+    @Test
     fun anOfflineMachineSaysWhenAgentStudyAnswersInTheMutedLook() {
         val offline = line(AgentNoteListeningAnswer(AgentNoteListening.LISTENING, replyAgent.coverer, wake = macAsleep))!!
         assertEquals("The Mac is offline; the study session answers at 02:14 if it is still offline", offline.text)
@@ -302,7 +343,7 @@ class AgentNoteAnswerLineTest {
             "title":"  Chapter draft  ","session_state":"closed","owner_id":null,"label":null,"waker_live":false,
             "fallback_at":"2026-11-15T02:14:00Z"}}""").wake
         assertEquals(AgentNoteWake(AgentNoteWake.WAKER_OFFLINE, AgentNoteCoverer.SENDER, "mac", "Chapter draft", "closed",
-            fallbackAt = "2026-11-15T02:14:00Z"), wake)
+            fallbackAt = "2026-11-15T02:14:00Z", conversationId = "0190a000-0000-7000-8000-00000000000a"), wake)
         assertEquals(1_794_708_840_000L, wake?.fallbackAtMillis)
         // An older server has no wake; one this phone cannot say is none either.
         assertNull(answer("""{"state":"not_listening","listeners":[]}""").wake)
@@ -310,5 +351,12 @@ class AgentNoteAnswerLineTest {
         assertNull(answer("""{"state":"not_listening","listeners":[],"wake":{"state":"something new","role":"sender","machine":"mac"}}""").wake)
         assertNull(answer("""{"state":"not_listening","listeners":[],"wake":{"state":"will_be_woken","role":"sender"}}""").wake)
         assertNull(answer("""{"state":"not_listening","listeners":[],"wake":{"state":"will_be_woken","role":"other","machine":"mac"}}""").wake)
+        // No session can answer: the server's waker starts a new study session (only in the fallback's place).
+        val fresh = answer("""{"state":"listening","listeners":[],"wake":{"state":"will_be_woken","role":"responder",
+            "device_id":"example-server","machine":"example-server","conversation_id":null,"title":null,"session_state":null,
+            "owner_id":null,"label":null,"waker_live":true,"fallback_at":null,"new_session":true}}""").wake
+        assertEquals(AgentNoteWake(AgentNoteWake.WILL_BE_WOKEN, AgentNoteCoverer.RESPONDER, "example-server", newSession = true), fresh)
+        assertFalse(answer("""{"state":"listening","listeners":[],"wake":{"state":"will_be_woken","role":"sender",
+            "machine":"mac","new_session":true}}""").wake!!.newSession)
     }
 }

@@ -70,7 +70,8 @@ internal object StudyPages {
 
     /**
      * Renders [page] and keeps it on the phone as an unsent page note, with [message]; returns it and
-     * its PNG. [title] and [origin] replace Send Page's own; [passages] are drawn on the page.
+     * its PNG. [title] and [origin] replace Send Page's own; [passages] are drawn on the page, and
+     * [below] (a question's pictures) under it, each as wide as the page.
      */
     fun prepare(
         activity: Activity,
@@ -79,14 +80,10 @@ internal object StudyPages {
         title: String? = null,
         origin: JsonObject? = null,
         passages: List<Passage> = emptyList(),
+        below: List<Bitmap> = emptyList(),
     ): Pair<AgentNote, ByteArray> {
-        val extractor = createPdfExtractor(activity, page.uri, page.password)
-        val bitmap = try {
-            extractor.renderPageThumbnail(page.index, WIDTH_PX)
-        } finally {
-            extractor.close()
-        } ?: throw IllegalStateException("The page could not be rendered")
-        if (passages.isNotEmpty()) drawPassages(bitmap, passages)
+        val rendered = render(activity, page, passages)
+        val bitmap = if (below.isEmpty()) rendered else stack(rendered, below).also { rendered.recycle() }
         val png = ByteArrayOutputStream().use { output ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
             output.toByteArray()
@@ -109,6 +106,18 @@ internal object StudyPages {
         return note to png
     }
 
+    /** [page] rendered [WIDTH_PX] wide with [passages] marked on it. Off the main thread. */
+    fun render(activity: Activity, page: StudyPage, passages: List<Passage> = emptyList()): Bitmap {
+        val extractor = createPdfExtractor(activity, page.uri, page.password)
+        val rendered = try {
+            extractor.renderPageThumbnail(page.index, WIDTH_PX)
+        } finally {
+            extractor.close()
+        } ?: throw IllegalStateException("The page could not be rendered")
+        if (passages.isNotEmpty()) drawPassages(rendered, passages)
+        return rendered
+    }
+
     /**
      * Prepares [page] as [prepare] does and sends it to the server; true when the server has it.
      * Off the main thread. An unsent page note stays on the phone, as Send leaves it.
@@ -120,10 +129,11 @@ internal object StudyPages {
         title: String? = null,
         origin: JsonObject? = null,
         passages: List<Passage> = emptyList(),
+        below: List<Bitmap> = emptyList(),
     ): Boolean {
         val app = activity.applicationContext
         return try {
-            val (note, png) = prepare(activity, page, message, title, origin, passages)
+            val (note, png) = prepare(activity, page, message, title, origin, passages, below)
             val created = AgentNotes.api(app).createNote(note, png, 0)
             AgentNotes.store(app).updateNote(created)
             true
@@ -134,6 +144,25 @@ internal object StudyPages {
             Log.w(AgentNotes.TAG, "study page not rendered: ${error.javaClass.simpleName}")
             false
         }
+    }
+
+    /** [page] with [pictures] under it, each scaled to the page's width, on white. */
+    fun stack(page: Bitmap, pictures: List<Bitmap>): Bitmap {
+        val width = page.width
+        val heights = pictures.map { (it.height.toLong() * width / it.width.coerceAtLeast(1)).toInt().coerceAtLeast(1) }
+        val gap = 16
+        val out = Bitmap.createBitmap(width, page.height + heights.sum() + gap * pictures.size, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        canvas.drawBitmap(page, 0f, 0f, null)
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        var top = page.height
+        pictures.forEachIndexed { index, picture ->
+            top += gap
+            canvas.drawBitmap(picture, null, android.graphics.Rect(0, top, width, top + heights[index]), paint)
+            top += heights[index]
+        }
+        return out
     }
 
     /** Each passage washed in its colour and outlined, so it is plain on the page the agent sees. */
@@ -168,12 +197,14 @@ internal fun openStudyPageInAgentNotes(
     page: StudyPage,
     tool: AnnotationCanvasView.Mode = AnnotationCanvasView.Mode.SCROLL,
     message: String? = null,
+    /** Passages to mark on the page (a selection opened in Agent Notes). */
+    passages: List<StudyPages.Passage> = emptyList(),
     onOpened: () -> Unit = {},
 ) {
     activity.lifecycleScope.launch {
         val note = try {
             // The comment goes to the note screen's field, not into the page note itself.
-            withContext(Dispatchers.IO) { StudyPages.prepare(activity, page, null).first }
+            withContext(Dispatchers.IO) { StudyPages.prepare(activity, page, null, passages = passages).first }
         } catch (error: Exception) {
             Log.w(AgentNotes.TAG, "study page not prepared: ${error.javaClass.simpleName}")
             Toast.makeText(activity, R.string.study_page_open_failed, Toast.LENGTH_LONG).show()

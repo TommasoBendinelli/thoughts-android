@@ -4,6 +4,7 @@ package com.gitlab.mudlej.MjPdfReader.ui.reader
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -272,6 +273,94 @@ class OpenDocumentTabsControllerTest {
         assertTrue(tabs[0].isCurrent)
         assertTrue(isAgentNoteTab(tabs[0].documentUri))
         assertFalse(isAgentNoteTab(tabs[1].documentUri))
+    }
+
+    @Test
+    fun htmlPagesAreTabsNextToTheDocumentsTitledByTheirTaskLabel() {
+        val pageClass = "com.gitlab.mudlej.MjPdfReader.ui.html.HtmlAttachmentActivity"
+        val tabs = buildOpenDocumentTabs(
+            snapshots = listOf(
+                task(33, pageClass, "thoughts-html-page:docs-example-a1b2c3/tex/support/html/demo.html", taskLabel = "demo.html"),
+                task(32, readerClass, "file:///documents/MiMo.pdf"),
+                // Opened in the browser: no page of its own, no tab.
+                task(31, pageClass, null),
+                // Home's task, with a page shown over it the old way: no tab.
+                task(30, "com.gitlab.mudlej.MjPdfReader.ui.home.HomeActivity", null, topActivityClassName = pageClass),
+            ),
+            currentTaskId = 32,
+            readerActivityClassName = readerClass,
+            pageActivityClassName = pageClass,
+        )
+
+        assertEquals(listOf(33, 32), tabs.map { it.taskId })
+        assertEquals(listOf("demo.html", "MiMo.pdf"), tabs.map { it.title })
+        assertTrue(tabs[1].isCurrent)
+        assertTrue(isHtmlPageTab(tabs[0].documentUri))
+        assertFalse(isHtmlPageTab(tabs[1].documentUri))
+        assertFalse(isAgentNoteTab(tabs[0].documentUri))
+    }
+
+    @Test
+    fun livePagesAreTabsTitledByTheirPageOrTheirHost() {
+        val liveClass = "com.gitlab.mudlej.MjPdfReader.ui.html.LivePageActivity"
+        val snapshots = listOf(
+            task(44, liveClass, livePageTabUri("https://example.org/notes/curves?run=7#:~:text=loss"), taskLabel = "Training curves"),
+            // No title reported yet: the host.
+            task(43, liveClass, livePageTabUri("http://127.0.0.1:8770/"), taskLabel = ""),
+            task(42, readerClass, "file:///documents/MiMo.pdf"),
+            // Opened without an address of its own (an older build's window): no tab.
+            task(41, liveClass, null),
+        )
+        val tabs = buildOpenDocumentTabs(
+            snapshots = snapshots,
+            currentTaskId = 42,
+            readerActivityClassName = readerClass,
+            livePageActivityClassName = liveClass,
+        )
+
+        assertEquals(listOf(44, 43, 42), tabs.map { it.taskId })
+        assertEquals(listOf("Training curves", "127.0.0.1", "MiMo.pdf"), tabs.map { it.title })
+        assertEquals("thoughts-live-page:https://example.org/notes/curves?run=7", tabs[0].documentUri)
+        assertTrue(tabs[2].isCurrent)
+        assertTrue(isLivePageTab(tabs[0].documentUri))
+        assertTrue(isWebPageTab(tabs[1].documentUri))
+        assertFalse(isHtmlPageTab(tabs[0].documentUri))
+        assertFalse(isAgentNoteTab(tabs[0].documentUri))
+        assertFalse(isLivePageTab(tabs[2].documentUri))
+        // A screen that does not list live pages leaves them out.
+        assertEquals(listOf(42), buildOpenDocumentTabs(snapshots, 42, readerClass).map { it.taskId })
+    }
+
+    @Test
+    fun aLivePageTabIsItsAddressWithoutTheTextDirective() {
+        assertEquals("thoughts-live-page:https://example.org/a#intro", livePageTabUri("https://example.org/a#intro"))
+        // Another passage of the same page is the same tab.
+        assertEquals(livePageTabUri("https://example.org/a"), livePageTabUri("https://example.org/a#:~:text=loss"))
+        assertEquals("https://example.org/a?x=1", livePageTabAddress(livePageTabUri("https://example.org/a?x=1#:~:text=loss")))
+        assertNull(livePageTabAddress("thoughts-html-page:docs-example-a1b2c3/tex/support/html/demo.html"))
+        assertNull(livePageTabAddress(null))
+        assertEquals("example.org", documentTabTitle(livePageTabUri("https://example.org/notes/curves")))
+    }
+
+    @Test
+    fun webPagesAndNotesHaveNoPdfItemsInTheirTabMenu() {
+        assertTrue(tabMenuHasPdfItems("file:///documents/MiMo.pdf"))
+        assertFalse(tabMenuHasPdfItems(livePageTabUri("https://example.org/")))
+        assertFalse(tabMenuHasPdfItems("thoughts-html-page:docs-example-a1b2c3/tex/support/html/demo.html"))
+        assertFalse(tabMenuHasPdfItems("thoughts-agent-note:note-1"))
+    }
+
+    @Test
+    fun aLivePageIsTitledByItsOwnTitleNeverByItsAddress() {
+        assertEquals("Training curves", livePageTitle(" Training curves ", "http://127.0.0.1:8770/"))
+        // A WebView reports the address while the page has no <title>.
+        assertNull(livePageTitle("127.0.0.1:8770/", "http://127.0.0.1:8770/"))
+        assertNull(livePageTitle("127.0.0.1:8770", "http://127.0.0.1:8770/"))
+        assertNull(livePageTitle("http://127.0.0.1:8770/", "http://127.0.0.1:8770/"))
+        assertNull(livePageTitle("https://example.org/other", null))
+        assertNull(livePageTitle("about:blank", "https://example.org/"))
+        assertNull(livePageTitle("  ", "https://example.org/"))
+        assertNull(livePageTitle(null, "https://example.org/"))
     }
 
     private fun task(

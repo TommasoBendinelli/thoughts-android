@@ -138,10 +138,19 @@ class DocumentLoader(
         }
     }
 
+    /** True while listeners hear of a reset that reloads the document on screen (a newer version, the same tab). */
+    var reloadingSameDocument = false
+        private set
+
     fun reloadAfterExternalUpdate() {
         val uri = doc.uri ?: return
         state = LoadState.Idle
-        emit { it.onDocumentReset() }
+        reloadingSameDocument = true
+        try {
+            emit { it.onDocumentReset() }
+        } finally {
+            reloadingSameDocument = false
+        }
         vm.beginExternalDocumentReload()
         displayFromUri(uri)
     }

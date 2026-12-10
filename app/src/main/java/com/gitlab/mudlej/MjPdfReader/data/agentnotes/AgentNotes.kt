@@ -266,6 +266,18 @@ object AgentNoteInbox : Application.ActivityLifecycleCallbacks {
         val activity = resumed?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
         val noteScreen = activity as? AgentNoteActivity
         val arrival = agentNoteArrival(notes, appOpen = startedActivities > 0, shownNoteId = noteScreen?.shownNoteId)
+        // A corrected note replaces the note it fixes: the phone keeps only the new one.
+        val store = AgentNotes.store(context)
+        val replaced = agentNotesReplacedOnArrival(notes, noteScreen?.shownNoteId) { store.replies(it).isNotEmpty() }
+        if (replaced.isNotEmpty()) {
+            replaced.forEach { noteId ->
+                store.deleteNote(noteId)
+                AgentNoteNotifier.cancel(context, noteId)
+            }
+            AgentNoteUnseen.markRead(context, replaced)
+            waitingNotes.update { waiting -> waiting.filterNot { it.noteId in replaced } }
+            Log.i(AgentNotes.TAG, "agent-notes replaced notes=${replaced.size}")
+        }
         waitingNotes.update { waiting -> (waiting + arrival.waiting).distinctBy { it.noteId }.sortedBy { it.sequence } }
         AgentNoteUnseen.arrived(context, arrival.waiting.map { it.noteId })
         arrival.notify.forEach { note -> AgentNoteNotifier.notify(context, note) }

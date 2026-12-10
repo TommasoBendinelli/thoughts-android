@@ -15,9 +15,9 @@ import android.widget.Space
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
 import com.gitlab.mudlej.MjPdfReader.R
-import com.gitlab.mudlej.MjPdfReader.ui.reader.MainActivity
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.divider.MaterialDivider
@@ -80,7 +80,7 @@ internal class ReaderActionTileController(
 }
 
 internal fun showReaderActionsDialog(
-    activity: MainActivity,
+    activity: AppCompatActivity,
     content: ReaderMenuContent,
     onTileBuilt: (String, ReaderActionTileController) -> Unit = { _, _ -> },
 ): AlertDialog {
@@ -127,7 +127,7 @@ internal fun showReaderActionsDialog(
     return dialog
 }
 
-private fun createSectionDivider(activity: MainActivity, density: Float): View {
+private fun createSectionDivider(activity: AppCompatActivity, density: Float): View {
     return MaterialDivider(activity).apply {
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -142,7 +142,7 @@ private fun createSectionDivider(activity: MainActivity, density: Float): View {
 }
 
 private fun buildTileGrid(
-    activity: MainActivity,
+    activity: AppCompatActivity,
     actions: List<ReaderAction>,
     columns: Int,
     style: TileStyle,
@@ -168,7 +168,7 @@ private fun buildTileGrid(
 }
 
 private fun buildActionTile(
-    activity: MainActivity,
+    activity: AppCompatActivity,
     action: ReaderAction,
     style: TileStyle,
     dismiss: () -> Unit,

@@ -22,6 +22,17 @@ internal class FeedbackStar(private val button: MaterialButton, starred: Boolean
         button.isChecked = starred
         showIcon()
         button.addOnCheckedChangeListener { _, _ -> showIcon() }
+        button.setOnClickListener { touched = true }
+    }
+
+    /** The person tapped the star: [follow] leaves it as they set it. */
+    private var touched = false
+
+    /**
+     * New Like or Dislike feedback: the star is on for a like, off for a dislike, until the person taps it.
+     */
+    fun follow(liked: Boolean) {
+        if (!touched) button.isChecked = liked
     }
 
     /** Whether the star is on, as the button shows it (also while hidden for a comment). */

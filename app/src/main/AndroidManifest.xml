@@ -59,11 +59,15 @@
         android:supportsRtl="true"
         android:theme="@style/MJ_PDF_THEME"
         android:usesCleartextTraffic="true">
-        <activity android:name=".ui.html.HtmlAttachmentActivity" android:exported="false" android:theme="@style/HomeTheme" />
+        <!-- An HTML page in the app is a tab of its own (a task per page, opened with NEW_DOCUMENT);
+             its task goes when its last window does. -->
+        <activity android:name=".ui.html.HtmlAttachmentActivity" android:exported="false" android:theme="@style/HomeTheme"
+            android:autoRemoveFromRecents="true" />
         <!-- Live HTML pages (protocol/html-live-pages.md): a network page in a process of its own, with
-             its own WebView store and none of Thoughts' stores, Sync or bridge (LivePageProcess). -->
+             its own WebView store and none of Thoughts' stores, Sync or bridge (LivePageProcess). Each is
+             a tab of its own (a task per address, opened with NEW_DOCUMENT); its task goes with its window. -->
         <activity android:name=".ui.html.LivePageActivity" android:exported="false" android:theme="@style/HomeTheme"
-            android:process=":livepage"
+            android:process=":livepage" android:autoRemoveFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density" />
         <!-- Text feedback on a live page (html-live-pages.md §2.1): saved in Thoughts' own process, over the page. -->
         <activity android:name=".ui.html.LivePageFeedbackActivity" android:exported="false"
@@ -77,6 +81,9 @@
             android:launchMode="singleTask" android:taskAffinity="${applicationId}.agentnotes"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.agentnotes.AgentNotesListActivity" android:exported="false" android:theme="@style/HomeTheme" />
+        <!-- Start a session from a phone photo: only the camera app's result, no screen of its own. -->
+        <activity android:name=".ui.agentnotes.SessionPhotoActivity" android:exported="false"
+            android:theme="@style/LivePageFeedbackTheme" />
         <activity android:name=".ui.review.MentalModelActivity" android:exported="false" android:theme="@style/HomeTheme" />
         <service
             android:name=".data.agentnotes.AgentStudyListenerService"

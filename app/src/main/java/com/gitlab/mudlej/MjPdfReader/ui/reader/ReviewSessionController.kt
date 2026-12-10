@@ -186,6 +186,7 @@ private data class ReviewCardOpenState(
     val currentTags: List<String>? = null,
     val currentInterval: ReviewInterval? = null,
     val before: KeptBeforeStep? = null,
+    val currentGroupNotes: Map<String, String> = emptyMap(),
 )
 
 /** As the card was opened: its last answer ([ReviewStore.lastAnsweredAt]) and the before step kept since ([ReviewBeforeDrafts]). */
@@ -239,7 +240,8 @@ class ReviewSessionController(
 
             override fun forget(cardId: String) = beforeDrafts.remove(cardId)
         },
-        keepTags = ::beforeStepTags,
+        // Keep steps of either kind until an incoming draft reaches its own card.
+        keepTags = { tags -> beforeStepTags(tags, ReviewTagGroups.groups()) },
     ).also { sync ->
         sync.listener = object : ReviewDraftSync.Listener {
             override fun applyShown(cardId: String, content: ReviewDraftContent, noteReplaced: Boolean) =
@@ -312,6 +314,8 @@ class ReviewSessionController(
     private val answerVisible get() = answerRevealed || answerShown
     /** The card's tags and interval before this review, shown above the bar. */
     private var currentReviewState: Pair<List<String>?, ReviewInterval?> = null to null
+    /** The group notes of the card's last answer: its free-text rows start with them. */
+    private var currentGroupNotes: Map<String, String> = emptyMap()
     /** The answer areas in reading order, for the ‹ › buttons. */
     private var answerAreas: List<android.util.Pair<Int, android.graphics.RectF>> = emptyList()
     private var answerAreasCardId: String? = null
@@ -549,7 +553,7 @@ class ReviewSessionController(
                 val (currentTags, currentInterval) = store.currentReviewState(cardId)
                 val answeredAt = store.lastAnsweredAt(cardId)
                 ReviewCardOpenState(card, store.suggestedInterval(cardId), tagUsage, installed, currentTags, currentInterval,
-                    KeptBeforeStep(answeredAt, beforeDrafts.get(cardId, answeredAt)))
+                    KeptBeforeStep(answeredAt, beforeDrafts.get(cardId, answeredAt)), store.currentGroupNotes(cardId))
             }
             if (
                 !requestGate.isCurrent(requestToken) ||
@@ -644,6 +648,7 @@ class ReviewSessionController(
             }
             documentWaitFor = null
             currentReviewState = state.currentTags to state.currentInterval
+            currentGroupNotes = state.currentGroupNotes
             showCard(card, state.interval, state.tagUsage, state.before)
             if (placeAgain) {
                 activity.intent.removeExtra(ReviewCardReaderContract.EXTRA_PLACE_AGAIN)
@@ -689,7 +694,7 @@ class ReviewSessionController(
             .also { sessionTagOrder = it }
         // Only slider steps: the card's free tags from before are not carried into the new answer, nor
         // the steps of groups asked only before the answer (asked afresh in the before panel).
-        val groups = ReviewTagGroups.groups()
+        val groups = ReviewTagGroups.groupsAsked(card.reviewKind)
         val mapping = ReviewTagMerges.mapping()
         selectedTags = restored?.selectedTags?.let { com.gitlab.mudlej.MjPdfReader.data.review.ReviewTagScales.onlySteps(it, groups, mapping) }
             ?: ReviewAnswerPhases.afterStart(currentReviewState.first.orEmpty(), groups, mapping)
@@ -711,12 +716,13 @@ class ReviewSessionController(
             // The card left the review before its answer was recorded (unavailable for a while, skipped,
             // the reader or app closed): its before step comes back as it was left.
             kept?.draft?.let { draft.restoreBefore(it); keptLocked = draft.beforeLocked }
+            prefillBefore(draft, groups, values = kept?.draft == null)
         }
         // An answer already on screen (saved before answers were given in two steps) locks the before step.
         if ((answerRevealed || answerShown) && !answerDraft.beforeLocked) answerDraft.answerShownAt = Instant.now()
         // Kept locked (its answer had been shown): the after step starts where Reveal started it then.
         if (keptLocked) selectedTags = ReviewAnswerPhases.startAtPrediction(selectedTags, answerDraft.beforeTags, groups, mapping)
-        beforePanel.show(answerDraft)
+        beforePanel.show(answerDraft, card.reviewKind)
         keepBeforeStep()
         shareShownCard()
         requestRecallPrediction(card)
@@ -979,10 +985,14 @@ class ReviewSessionController(
         presenter.setInverted(maskFlipped)
     }
 
-    /** Reveal: frame the answer and show the tag/interval/Next bar. */
+    /**
+     * Reveal: frame the answer and show the tag/interval/Next bar. A project card's tag sheet then
+     * opens by itself, once per Reveal, with its progress and diary at the top.
+     */
     private fun reveal(@Suppress("UNUSED_PARAMETER") view: View) {
-        currentCard ?: return
+        val card = currentCard ?: return
         if (operationInFlight || editingRegion) return
+        val revealedNow = !answerRevealed
         hideKeyboard()
         lockBeforeStep()
         if (!answerVisible) viewBeforeReveal = presenter.captureView()
@@ -993,6 +1003,7 @@ class ReviewSessionController(
         updateCurrentState()
         setRatingButtonsEnabled(true)
         updateNavigationActions()
+        if (revealedNow && card.isProjectCard) showTagSheet()
     }
 
     /**
@@ -1002,16 +1013,17 @@ class ReviewSessionController(
      * step" this runs again on the new picks, and the time the answer was first shown stays.
      */
     private fun lockBeforeStep() {
+        val card = currentCard ?: return
         val draft = answerDraft
-        if (draft.cardId != currentCard?.id || draft.beforeLocked) return
+        if (draft.cardId != card.id || draft.beforeLocked) return
         if (draft.answerShownAt == null) draft.answerShownAt = Instant.now()
         draft.beforeReopened = false
         if (draft.beforeShown) {
             selectedTags = ReviewAnswerPhases.startAtPrediction(selectedTags, draft.beforeTags,
-                ReviewTagGroups.groups(), ReviewTagMerges.mapping())
+                ReviewTagGroups.groupsAsked(card.reviewKind), ReviewTagMerges.mapping())
             updateTagButton()
         }
-        beforePanel.show(draft)
+        beforePanel.show(draft, card.reviewKind)
         showRecallPrediction()
         keepBeforeStep()
         flushBeforeStep()
@@ -1035,7 +1047,7 @@ class ReviewSessionController(
         val card = currentCard ?: return
         val draft = answerDraft
         if (draft.cardId != card.id || !draft.beforeShown || beforeDraftAnswer?.first != card.id) return
-        reviewDrafts.localChanged(card.id, sharedBeforeContent(draft), noteEdit)
+        reviewDrafts.localChanged(card.id, sharedBeforeContent(draft, card.reviewKind), noteEdit)
     }
 
     /** The note lost focus, Reveal, Next: a before-note edit not shared yet goes now. */
@@ -1044,17 +1056,35 @@ class ReviewSessionController(
     }
 
     /** The before step as the other devices get it: tag names (merged ones as they became) and the note. */
-    private fun sharedBeforeContent(draft: ReviewAnswerDraft): ReviewDraftContent {
+    private fun sharedBeforeContent(draft: ReviewAnswerDraft, cardKind: String) = ReviewDraftContent(
+        beforeStepTags(draft.beforeTags, ReviewTagGroups.groupsAsked(cardKind)),
+        draft.note(ReviewGroupNotes.BEFORE_NOTE_KEY),
+    )
+
+    /**
+     * A fresh before step starts its number rows (the project card's Completion) at the card's last value
+     * and its free-text rows (its Goal) with their last text, so the goal is written once and only changed.
+     * A kept before step ([values] false) keeps its own picks; only an empty text row is filled.
+     */
+    private fun prefillBefore(draft: ReviewAnswerDraft, groups: List<ReviewTagGroups.Group>, values: Boolean) {
         val mapping = ReviewTagMerges.mapping()
-        return ReviewDraftContent(draft.beforeTags.mapNotNull { ReviewTagGroups.canonicalTag(it, mapping) }.distinct(),
-            draft.note(ReviewGroupNotes.BEFORE_NOTE_KEY))
+        val last = currentReviewState.first.orEmpty()
+        ReviewAnswerPhases.beforeGroups(ReviewTagGroups.resolved(groups, mapping)).forEach { group ->
+            if (values && group.isRange && draft.beforeTags.none { ReviewTagGroups.rangeValue(group, it) != null }) {
+                last.firstOrNull { ReviewTagGroups.rangeValue(group, it) != null }?.let { draft.beforeTags = draft.beforeTags + it }
+            }
+            if (group.isText) {
+                val key = ReviewGroupNotes.keyOf(group)
+                if (draft.note(key).isBlank()) currentGroupNotes[group.id]?.takeIf { it.isNotBlank() }?.let { draft.setNote(key, it) }
+            }
+        }
     }
 
-    /** Of another device's picks, the steps of the groups asked before the answer here (protocol §1). */
-    private fun beforeStepTags(tags: List<String>): List<String> {
+    /** The selected steps of groups asked before the answer. */
+    private fun beforeStepTags(tags: List<String>, groups: List<ReviewTagGroups.Group>): List<String> {
         val mapping = ReviewTagMerges.mapping()
-        val groups = ReviewAnswerPhases.beforeGroups(ReviewTagGroups.resolved(ReviewTagGroups.groups(), mapping)).filter { it.isScale }
-        return ReviewTagScales.onlySteps(tags, groups, mapping).mapNotNull { ReviewTagGroups.canonicalTag(it, mapping) }.distinct()
+        val before = ReviewAnswerPhases.beforeGroups(ReviewTagGroups.resolved(groups, mapping))
+        return ReviewTagScales.onlySteps(tags, before, mapping).mapNotNull { ReviewTagGroups.canonicalTag(it, mapping) }.distinct()
     }
 
     /** Tells the shared before step which card is shown, with its step when it has one. */
@@ -1063,7 +1093,8 @@ class ReviewSessionController(
         val draft = answerDraft.takeIf { it.cardId == card.id }
         val answer = beforeDraftAnswer?.takeIf { it.first == card.id }
         val withStep = draft != null && draft.beforeShown && answer != null
-        reviewDrafts.cardShown(card.id, answer?.second, draft?.let(::sharedBeforeContent) ?: ReviewDraftContent.EMPTY, withStep)
+        val content = draft?.let { sharedBeforeContent(it, card.reviewKind) } ?: ReviewDraftContent.EMPTY
+        reviewDrafts.cardShown(card.id, answer?.second, content, withStep)
     }
 
     /**
@@ -1072,9 +1103,10 @@ class ReviewSessionController(
      * follows, and the step is kept as for a pick made here.
      */
     private fun applySharedBeforeStep(cardId: String, content: ReviewDraftContent, noteReplaced: Boolean) {
+        val card = currentCard ?: return
         val draft = answerDraft
-        if (currentCard?.id != cardId || draft.cardId != cardId) return
-        draft.beforeTags = content.tags
+        if (card.id != cardId || draft.cardId != cardId) return
+        draft.beforeTags = beforeStepTags(content.tags, ReviewTagGroups.groupsAsked(card.reviewKind))
         if (noteReplaced) draft.setNote(ReviewGroupNotes.BEFORE_NOTE_KEY, content.note)
         if (!editingRegion) beforePanel.showContent(draft, replaceNote = noteReplaced)
         keepBeforeStep()
@@ -1145,7 +1177,7 @@ class ReviewSessionController(
     private fun onTagPhasesChanged() {
         val card = currentCard ?: return
         if (answerDraft.cardId != card.id || editingRegion) return
-        beforePanel.show(answerDraft)
+        beforePanel.show(answerDraft, card.reviewKind)
         shareShownCard()
         requestRecallPrediction(card)
         showRecallPrediction()
@@ -1155,7 +1187,7 @@ class ReviewSessionController(
     private fun refreshBeforeStep() {
         val card = currentCard ?: return
         if (answerDraft.cardId != card.id || editingRegion) return
-        if (!beforePanel.showIfChanged(answerDraft)) return
+        if (!beforePanel.showIfChanged(answerDraft, card.reviewKind)) return
         shareShownCard()
         requestRecallPrediction(card)
         showRecallPrediction()
@@ -1171,7 +1203,7 @@ class ReviewSessionController(
         val config = recallPredictor ?: return
         if (recallPredictions.containsKey(card.id)) return
         val mapping = ReviewTagMerges.mapping()
-        val recall = ReviewTagGroups.recallGroup(ReviewTagGroups.resolved(ReviewTagGroups.groups(), mapping)) ?: return
+        val recall = ReviewTagGroups.recallGroup(ReviewTagGroups.resolved(ReviewTagGroups.groupsAsked(card.reviewKind), mapping)) ?: return
         val steps = recall.scale.orEmpty()
         recallPredictions[card.id] = ReviewRecallPredictionState.Pending
         val title = activity.shownDocumentTitle().ifBlank { card.pdfStem }
@@ -1218,7 +1250,7 @@ class ReviewSessionController(
         flushBeforeStep()
         val draft = answerDraft
         val twoSteps = draft.cardId == card.id && draft.beforeShown
-        val groups = ReviewTagGroups.groups()
+        val groups = ReviewTagGroups.groupsAsked(card.reviewKind)
         val mapping = ReviewTagMerges.mapping()
         val prediction = (recallPredictions[card.id] as? ReviewRecallPredictionState.Ready)?.prediction
         val tags = if (twoSteps) ReviewAnswerPhases.recordedTags(draft.beforeTags, selectedTags, groups, mapping) else selectedTags
@@ -1254,11 +1286,12 @@ class ReviewSessionController(
 
     /** "Back to before step": the answer hidden again and the before panel open on its picks. */
     private fun reopenBeforeStep() {
+        val card = currentCard ?: return
         if (!canReopenBeforeStep()) return
         hideAgain()
         if (answerVisible) return
         answerDraft.beforeReopened = true
-        beforePanel.show(answerDraft)
+        beforePanel.show(answerDraft, card.reviewKind)
         keepBeforeStep()
     }
 
@@ -1355,7 +1388,7 @@ class ReviewSessionController(
     private fun currentReviewForAgent(card: ReviewCard): String {
         val draft = answerDraft.takeIf { it.cardId == card.id }
         val mapping = ReviewTagMerges.mapping()
-        val groups = ReviewTagGroups.resolved(ReviewTagGroups.groups(), mapping)
+        val groups = ReviewTagGroups.resolved(ReviewTagGroups.groupsAsked(card.reviewKind), mapping)
         fun canonical(tag: String) = ReviewTagGroups.canonicalTag(tag, mapping) ?: tag
         val before = draft?.takeIf { it.beforeShown }?.let {
             com.gitlab.mudlej.MjPdfReader.data.review.ReviewTagScales.summaryTags(it.beforeTags, ReviewAnswerPhases.beforeGroups(groups), mapping)
@@ -1676,8 +1709,10 @@ class ReviewSessionController(
         binding.reviewRevealButton.visibility = if (answerRevealed) View.GONE else View.VISIBLE
         binding.reviewRatingScroll.visibility = if (answerRevealed) View.VISIBLE else View.GONE
         updateCurrentState()
-        if (currentCard != null && answerDraft.cardId == currentCard?.id) beforePanel.show(answerDraft)
-        currentCard?.let { setCardMasks(it) }
+        currentCard?.let { card ->
+            if (answerDraft.cardId == card.id) beforePanel.show(answerDraft, card.reviewKind)
+            setCardMasks(card)
+        }
         updateNavigationActions()
         setRatingButtonsEnabled(answerRevealed && !operationInFlight)
     }
@@ -1807,9 +1842,10 @@ class ReviewSessionController(
 
     private fun updateTagButton() {
         // Slider steps first ("I get it · Recalled"), then the other tags.
+        val groups = currentCard?.let { ReviewTagGroups.groupsAsked(it.reviewKind) } ?: ReviewTagGroups.groups()
         val shown = com.gitlab.mudlej.MjPdfReader.data.review.ReviewTagScales.summaryTags(
             selectedTags,
-            com.gitlab.mudlej.MjPdfReader.data.review.ReviewTagGroups.groups(),
+            groups,
             com.gitlab.mudlej.MjPdfReader.data.review.ReviewTagMerges.mapping(),
         )
         val label = reviewTagCellText(shown, { reviewTagShortLabel(activity, it) }, activity.getString(R.string.review_tags_none)) { text, more ->
@@ -1823,7 +1859,10 @@ class ReviewSessionController(
         binding.reviewNextButton.isEnabled = binding.reviewIntervalButton.isEnabled
     }
 
-    /** Only the tags; the interval has its own cell. */
+    /**
+     * Only the tags; the interval has its own cell. A project card's sheet starts with its progress
+     * since its last answer and its diary ([reviewProgressHeader]), read from its history.
+     */
     private fun showTagSheet() {
         val card = currentCard ?: return
         if (operationInFlight || editingRegion || !answerRevealed || tagSheetOpening) return
@@ -1843,21 +1882,36 @@ class ReviewSessionController(
             } finally {
                 tagSheetOpening = false
             }
+            // A project card's diary: its answers still in effect.
+            val history = if (!card.isProjectCard) null else withContext(Dispatchers.IO) {
+                runCatching { store.historyEntries(card.id) }
+                    .onFailure { android.util.Log.w(TAG, "Project diary unavailable for ${card.id}", it) }.getOrNull()
+            }
             // The notes as every card of the document now shares them.
             val contextCurrent = if (contextTargets == null) null else withContext(Dispatchers.IO) {
                 runCatching { store.contextNotes(card) }
                     .onFailure { android.util.Log.w(TAG, "Context notes unavailable for ${card.id}", it) }.getOrNull()
             }
-            if (currentCard?.id != card.id || operationInFlight || editingRegion || !answerRevealed) return@launch
+            val shown = currentCard
+            if (shown?.id != card.id || operationInFlight || editingRegion || !answerRevealed) return@launch
             if (contextTargets != null && contextCurrent != null && answerDraft === draft) {
                 draft.settleContext(contextTargets, contextTargets.mapValues { (scope, target) ->
                     contextCurrent[scope.wire to target.key].orEmpty()
                 })
             }
             val agentLine = reviewRecallPredictionText(activity, recallPredictions[card.id])?.takeIf { answerDraft.beforeLocked }
+            // Compared with the step being answered: its before step (Completion, Goal) and the notes typed so far.
+            val progress = history?.takeIf { shown.isProjectCard }?.let { entries ->
+                val mapping = ReviewTagMerges.mapping()
+                val draft = answerDraft.takeIf { it.cardId == card.id }
+                runCatching {
+                    reviewProgressHeader(activity, entries, ReviewTagGroups.resolved(ReviewTagGroups.groupsAsked(shown.reviewKind), mapping),
+                        mapping, draft?.beforeTags.orEmpty(), selectedTags, draft?.recordedNotes().orEmpty())
+                }.onFailure { android.util.Log.w(TAG, "Project progress unavailable for ${card.id}", it) }.getOrNull()
+            }
             val dialog = createReviewTagSheet(
                 activity, tagOrder, selectedTags, store.originIdentity(), answerDraft, usage, current, onTagCreated = ::addCreatedTag,
-                agentPrediction = agentLine,
+                agentPrediction = agentLine, cardKind = shown.reviewKind, progress = progress,
             ) { tags ->
                 if (currentCard?.id != card.id) return@createReviewTagSheet
                 selectedTags = tags

@@ -30,6 +30,16 @@
     <string name="review_feedback_disliked">Disliked</string>
     <string name="review_feedback_comment_hint">What do you like or dislike here?</string>
     <string name="review_feedback_title">Feedback</string>
+    <!-- Question… on a selection: an editor for a question only, without the four kinds. -->
+    <string name="review_feedback_question_title" translatable="false">Question</string>
+    <string name="review_feedback_question_hint" translatable="false">Your question</string>
+    <!-- Feedback on a selection: Like or Dislike only; instead of the quote, where it goes. -->
+    <string name="review_feedback_goes_to_agents" translatable="false">Your agents see this when you send them the document: long-press its tab › Send to agent.</string>
+    <!-- Comment… on a selection: an editor for a comment only. -->
+    <string name="review_feedback_comment_title" translatable="false">Comment</string>
+    <string name="document_question_send" translatable="false">Send to agent</string>
+    <string name="document_question_sent" translatable="false">Question sent to your agent; the answer comes as a note</string>
+    <string name="document_question_not_sent" translatable="false">Question saved, but not sent to your agent (no connection)</string>
     <string name="review_feedback_done">Done</string>
     <string name="review_feedback_drawing">Drawing</string>
     <string name="review_feedback_text_box">Text</string>
@@ -70,11 +80,21 @@
     <string name="feedback_picture_adding">Adding picture…</string>
     <string name="feedback_picture_camera">Take photo</string>
     <string name="feedback_picture_gallery">Choose from gallery</string>
+    <!-- Add picture: a picture of the PDF page the comment is on, its passage marked. -->
+    <string name="feedback_picture_current_page">Current page (p. %1$d)</string>
     <string name="feedback_picture_remove">Remove picture</string>
     <string name="feedback_picture_open">Picture %1$d</string>
     <string name="feedback_picture_no_camera">No camera app on this phone</string>
     <string name="feedback_picture_full">A comment has at most %1$d pictures</string>
     <string name="feedback_picture_failed">Could not add the picture: %1$s</string>
+    <!-- A picture taken with the smart glasses (as an agent note's Send with picture), added to the comment. -->
+    <string name="feedback_picture_glasses" translatable="false">Glasses</string>
+    <string name="feedback_picture_glasses_taking" translatable="false">Taking a picture with the glasses…</string>
+    <string name="feedback_picture_glasses_not_set_up" translatable="false">set the glasses camera address in Settings first</string>
+    <string name="feedback_picture_glasses_not_connected" translatable="false">the glasses are not connected</string>
+    <string name="feedback_picture_glasses_not_allowed" translatable="false">the glasses do not let this phone in (gallery allowlist)</string>
+    <string name="feedback_picture_glasses_busy" translatable="false">the glasses camera is busy</string>
+    <string name="feedback_picture_glasses_no_photo" translatable="false">no picture came from the glasses</string>
     <string name="feedback_picture_not_here">This picture is not on this phone yet: %1$s</string>
     <plurals name="feedback_picture_count">
         <item quantity="one">%1$d picture</item>

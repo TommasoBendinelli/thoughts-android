@@ -15,8 +15,9 @@ internal data class ReviewTagGroupsOutboxPlan(
  * Sends the pending layout only to servers that accept it ([REVIEW_TAG_GROUPS_CAPABILITY]) and only
  * on full Syncs; otherwise the edit stays pending for a later Sync, as tag merges do. A layout with
  * slider groups (`scale`) also needs [ReviewTagGroups.SCALES_CAPABILITY], one with sections
- * (`section`) [ReviewTagGroups.SECTIONS_CAPABILITY], and one with phases (`phase`)
- * [ReviewTagGroups.PHASES_CAPABILITY].
+ * (`section`) [ReviewTagGroups.SECTIONS_CAPABILITY], one with phases (`phase`)
+ * [ReviewTagGroups.PHASES_CAPABILITY], and one with card kinds (`card_kind`)
+ * [ReviewTagGroups.CARD_KINDS_CAPABILITY].
  */
 internal fun reviewTagGroupsOutboxPlan(
     capabilities: Collection<String>,
@@ -35,6 +36,14 @@ internal fun reviewTagGroupsOutboxPlan(
     }
     // And a layout with phases (review in two steps) for a server that keeps `phase`.
     if (pending != null && reviewTagGroupsUsePhases(pending) && ReviewTagGroups.PHASES_CAPABILITY !in capabilities) {
+        return ReviewTagGroupsOutboxPlan(null, emptyList())
+    }
+    // And a layout with number rows for a server that keeps `range`.
+    if (pending != null && reviewTagGroupsUseRanges(pending) && ReviewTagGroups.RANGES_CAPABILITY !in capabilities) {
+        return ReviewTagGroupsOutboxPlan(null, emptyList())
+    }
+    // And a layout that asks groups on one kind of card only for a server that keeps `card_kind`.
+    if (pending != null && reviewTagGroupsUseCardKinds(pending) && ReviewTagGroups.CARD_KINDS_CAPABILITY !in capabilities) {
         return ReviewTagGroupsOutboxPlan(null, emptyList())
     }
     val stale = undelivered.filter {
@@ -57,4 +66,16 @@ internal fun reviewTagGroupsUseSections(upload: ReviewTagGroups.Upload): Boolean
 internal fun reviewTagGroupsUsePhases(upload: ReviewTagGroups.Upload): Boolean =
     upload.payload.getAsJsonArray("groups")?.any { group ->
         group.isJsonObject && group.asJsonObject.get("phase")?.isJsonNull == false
+    } == true
+
+/** True when an upload limits a group to one kind of card, i.e. a group with a non-null `card_kind` field (any value). */
+internal fun reviewTagGroupsUseCardKinds(upload: ReviewTagGroups.Upload): Boolean =
+    upload.payload.getAsJsonArray("groups")?.any { group ->
+        group.isJsonObject && group.asJsonObject.get("card_kind")?.isJsonNull == false
+    } == true
+
+/** True when an upload has a number row, i.e. a group with a non-null `range` field (any value). */
+internal fun reviewTagGroupsUseRanges(upload: ReviewTagGroups.Upload): Boolean =
+    upload.payload.getAsJsonArray("groups")?.any { group ->
+        group.isJsonObject && group.asJsonObject.get("range")?.isJsonNull == false
     } == true

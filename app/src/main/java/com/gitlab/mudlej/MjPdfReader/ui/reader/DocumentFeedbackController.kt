@@ -85,6 +85,8 @@ internal class DocumentFeedbackController(
      * its cached file is not the Library's. Its feedback, and its cards' answer feedback (read
      * only), are drawn from their regions; nothing from other versions is offered.
      */
+    /** The page with 0-based index as Send Page sends it, for a new question to the agent; null before the PDF loaded. */
+    private val studyPage: (Int) -> com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPage? = { null },
     private val historyVersion: () -> Pair<String, String>? = { null },
 ) : ReviewFeedbackActions {
     /** The displayed document's records in effect (not deleted), oldest first. */
@@ -120,9 +122,25 @@ internal class DocumentFeedbackController(
     /** Add picture: the camera or the gallery (registered while the reader is created). */
     private val pictureSources = FeedbackPictureSources(activity)
 
-    /** The pictures strip of [binding], shown with [pictures]; Add picture goes to the camera or the gallery. */
-    private fun pictureStrip(binding: ViewFeedbackPicturesBinding, pictures: List<DocumentFeedback.Picture>, editable: Boolean = true) =
-        pictureSources.strip(binding, pictures, editable)
+    /** The pictures strip of [binding], shown with [pictures]; Add picture goes to [page], the camera or the gallery. */
+    private fun pictureStrip(binding: ViewFeedbackPicturesBinding, pictures: List<DocumentFeedback.Picture>, editable: Boolean = true,
+                             page: FeedbackPictureSources.CurrentPage? = null) =
+        pictureSources.strip(binding, pictures, editable, page)
+
+    /**
+     * Add picture's Current page: the page the comment is on, the first page of its passage
+     * [regions] (else the page shown), with the passage marked as Open in Agent Notes marks a selection.
+     */
+    private fun currentPagePicture(regions: List<Region>): FeedbackPictureSources.CurrentPage? {
+        val first = regions.minWithOrNull(compareBy<Region>({ it.page }, { it.top }))
+        val page = studyPage(first?.let { it.page - 1 } ?: currentPage) ?: return null
+        val passages = regions.filter { it.page == page.index + 1 }.map {
+            com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPages.Passage(it.left, it.top, it.right, it.bottom, PAGE_PASSAGE_COLOUR)
+        }
+        return FeedbackPictureSources.CurrentPage(page.index + 1) {
+            com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPages.render(activity, page, passages)
+        }
+    }
 
     /** A document finished loading, a Sync finished, or a record changed: read the records again. */
     fun refresh() {
@@ -350,13 +368,59 @@ internal class DocumentFeedbackController(
                     ReviewFeedbackActions.Action.COMMENT -> Kind.OTHER
                     else -> null
                 }
-                showEditor(null, exact, kind, chooseFirst = action == ReviewFeedbackActions.Action.FEEDBACK) { choice ->
-                    save {
+                showEditor(null, exact, kind, chooseFirst = action == ReviewFeedbackActions.Action.FEEDBACK,
+                    page = currentPagePicture(selection),
+                    onlyKind = when (action) {
+                        ReviewFeedbackActions.Action.QUESTION -> Kind.QUESTION
+                        ReviewFeedbackActions.Action.COMMENT -> Kind.OTHER
+                        else -> null
+                    }) { choice ->
+                    // A new question goes to the agent too, once it is saved.
+                    val ask: (Feedback?) -> Unit = { saved ->
+                        if (saved != null && choice.kind == Kind.QUESTION) askAgent(choice.comment, choice.pictures, selection, exact)
+                    }
+                    save(onSaved = ask) {
                         DocumentFeedback.create(choice.polarity, choice.comment, anchor(), originId(), version = versionOf(displayed),
                             kind = choice.kind, pictures = choice.pictures, starred = choice.starred)
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * A new question to the agent: the page of the passage's first line, as Send Page sends
+     * it, with the passage marked in the question colour and the question's pictures under it; the answer comes
+     * as a note (the listener runs as after Send). The question stays saved on the passage either way.
+     */
+    private fun askAgent(question: String, pictures: List<DocumentFeedback.Picture>, selection: List<Region>, exact: String) {
+        val first = selection.minWithOrNull(compareBy<Region>({ it.page }, { it.top })) ?: return
+        val page = studyPage(first.page - 1) ?: return
+        val colour = ContextCompat.getColor(activity, R.color.review_feedback_question) and 0xFFFFFF
+        val passages = selection.filter { it.page == first.page }
+            .map { com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPages.Passage(it.left, it.top, it.right, it.bottom, colour) }
+        val composed = DocumentQuestions.compose(exact, question, first.page, page.pages, page.documentName, pictures.size)
+        val app = activity.applicationContext
+        activity.lifecycleScope.launch {
+            val sent = withContext(Dispatchers.IO) {
+                val below = pictures.mapNotNull { picture ->
+                    runCatching {
+                        (com.gitlab.mudlej.MjPdfReader.data.review.FeedbackPictures.file(picture.objectSha256)
+                            ?: com.gitlab.mudlej.MjPdfReader.data.sync.FedoraRepository(app).downloadFeedbackPicture(picture.objectSha256))
+                            .let { decodeSampled(it, com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPages.WIDTH_PX) }
+                    }.getOrNull()
+                }
+                try {
+                    com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPages.send(activity, page.copy(reviewCardId = null),
+                        composed.message, composed.title, composed.origin, passages, below)
+                } finally {
+                    below.forEach { it.recycle() }
+                }
+            }
+            // Listens for the answer for 30 minutes, unless push delivers it anyway.
+            if (sent) com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentStudyListenerService.start(activity)
+            AppSnackbar.make(binding.root, if (sent) R.string.document_question_sent else R.string.document_question_not_sent,
+                Snackbar.LENGTH_LONG).show()
         }
     }
 
@@ -413,7 +477,8 @@ internal class DocumentFeedbackController(
         }
         val placement = placements[record.id]?.takeIf { it.state != ReviewFeedbackAnchoring.State.ORPHANED && it.regions.isNotEmpty() }
         val changePassage: ((Choice) -> Unit)? = placement?.let { placed -> { choice -> startPassageChange(record, placed, choice) } }
-        showEditor(record, record.exact, record.kind, changePassage) { choice ->
+        showEditor(record, record.exact, record.kind, changePassage,
+            page = currentPagePicture(placement?.regions.orEmpty())) { choice ->
             // Only a changed polarity, kind, comment, pictures or star writes a new revision.
             val displayed = displayed()
             save {
@@ -498,6 +563,13 @@ internal class DocumentFeedbackController(
         onChangePassage: ((Choice) -> Unit)? = null,
         /** Feedback: no kind is chosen yet; Like or Dislike is saved with or without text, a question or comment with its text. */
         chooseFirst: Boolean = false,
+        /**
+         * Question… or Comment…: a new question or comment only, titled so, without the four kinds (user, 2 and 3
+         * Dec 2026); null shows them.
+         */
+        onlyKind: Kind? = null,
+        /** Add picture's Current page; null leaves it out. */
+        page: FeedbackPictureSources.CurrentPage? = null,
         onSave: (Choice) -> Unit,
     ) {
         val editor = DialogReviewFeedbackBinding.inflate(activity.layoutInflater)
@@ -540,13 +612,36 @@ internal class DocumentFeedbackController(
             star.showFor(checkedKind())
         }
         editor.reviewFeedbackCommentLayout.hint = activity.getString(R.string.review_feedback_comment_hint_any)
+        // Feedback: Like or Dislike only (Question… and Comment… have their own buttons), no quote of the passage
+        // (it is marked on the page) but where the feedback goes; the star follows Like. A like or
+        // dislike opened again is shown the same way.
+        if ((chooseFirst && existing == null) || (existing != null && existing.kind == null)) {
+            editor.reviewFeedbackQuestion.visibility = View.GONE
+            editor.reviewFeedbackOther.visibility = View.GONE
+            editor.reviewFeedbackQuote.text = activity.getString(R.string.review_feedback_goes_to_agents)
+            editor.reviewFeedbackQuote.setTypeface(null, android.graphics.Typeface.NORMAL)
+            if (existing == null) editor.reviewFeedbackPolarity.addOnButtonCheckedListener { _, checkedId, isChecked ->
+                if (isChecked) star.follow(checkedId == R.id.reviewFeedbackLike)
+            }
+        }
+        /** A new question or comment (Question…, Comment…); it is sent once saved when it is a question. */
+        val only = onlyKind?.takeIf { existing == null }
+        /** The one kind the editor shows: a new question or comment, or one opened again. */
+        val single = only ?: existing?.kind
+        if (single != null) {
+            editor.reviewFeedbackPolarity.check(if (single == Kind.QUESTION) R.id.reviewFeedbackQuestion else R.id.reviewFeedbackOther)
+            editor.reviewFeedbackPolarity.visibility = View.GONE
+            if (single == Kind.QUESTION) editor.reviewFeedbackCommentLayout.hint = activity.getString(R.string.review_feedback_question_hint)
+            star.showFor(single)
+        }
         if (existing?.kind != null) {
             editor.reviewFeedbackResolve.visibility = View.VISIBLE
             editor.reviewFeedbackResolve.setText(if (existing.resolvedAt == null) R.string.review_feedback_resolve else R.string.review_feedback_reopen)
         }
         editor.reviewFeedbackComment.filters = arrayOf(InputFilter.LengthFilter(ReviewCardFeedback.MAX_COMMENT_LENGTH))
         editor.reviewFeedbackComment.setText(existing?.comment.orEmpty())
-        val pictures = pictureStrip(editor.reviewFeedbackPictures, existing?.pictures.orEmpty())
+        val pictures = pictureStrip(editor.reviewFeedbackPictures, existing?.pictures.orEmpty(), page = page)
+        compactFeedbackEditorWhileTyping(editor)
         editor.reviewFeedbackChangePassage.visibility = if (onChangePassage != null) View.VISIBLE else View.GONE
         existing?.let {
             editor.reviewFeedbackDates.text = dates(it)
@@ -555,9 +650,14 @@ internal class DocumentFeedbackController(
         editor.reviewFeedbackActions.visibility = if (existing != null) View.VISIBLE else View.GONE
         // The editor scrolls above the keyboard instead of being cut off by it (25 Nov 2026).
         val created = MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.review_feedback_title)
+            .setTitle(when (single) {
+                Kind.QUESTION -> R.string.review_feedback_question_title
+                Kind.OTHER -> R.string.review_feedback_comment_title
+                else -> R.string.review_feedback_title
+            })
             .setView(androidx.core.widget.NestedScrollView(activity).apply { addView(editor.root) })
-            .setPositiveButton(R.string.review_feedback_done, null)
+            // A new question goes to the agent once saved: its button says so.
+            .setPositiveButton(if (only == Kind.QUESTION) R.string.document_question_send else R.string.review_feedback_done, null)
             .create()
         created.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog?.dismiss()
@@ -747,5 +847,7 @@ internal class DocumentFeedbackController(
         private const val RELOCATE_LOOKAHEAD = 2
         private val SHA256 = Regex("[0-9a-f]{64}")
         private val UNKNOWN_SHA256 = "0".repeat(64)
+        /** A comment's passage on Current page's picture: amber, as Open in Agent Notes marks a selection. */
+        private const val PAGE_PASSAGE_COLOUR = 0xFFC107
     }
 }

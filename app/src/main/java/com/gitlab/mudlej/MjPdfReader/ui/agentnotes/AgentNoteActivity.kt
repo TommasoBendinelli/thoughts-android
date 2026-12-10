@@ -31,9 +31,16 @@ import androidx.appcompat.widget.TooltipCompat
 import android.view.MenuItem
 import android.view.View
 import android.view.inputmethod.InputMethodManager
+import android.view.Gravity
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.constraintlayout.widget.ConstraintSet
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.WindowCompat
@@ -41,12 +48,19 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.Lifecycle
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.gitlab.mudlej.MjPdfReader.R
 import com.gitlab.mudlej.MjPdfReader.core.ui.AppSnackbar
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNote
+import com.gitlab.mudlej.MjPdfReader.data.agentnotes.agentNoteAnswered
+import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteAnswered
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteDraft
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteInbox
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteUnseen
@@ -59,11 +73,14 @@ import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteListeningCache
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteReplySources
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteStore
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteServerCapabilities
+import com.gitlab.mudlej.MjPdfReader.data.serveragent.ServerAgent
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteWake
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotesHttpException
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteNotifier
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNotes
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentStudyListenerService
+import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AGENT_NOTE_REPLY_PHOTO_LISTS_CAPABILITY
+import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AgentNoteReplyPhotoMeta
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.AnnotationDocument
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.LocalAgentNoteReply
 import com.gitlab.mudlej.MjPdfReader.data.agentnotes.agentNoteReplyForConversation
@@ -79,6 +96,7 @@ import com.gitlab.mudlej.MjPdfReader.databinding.ActivityAgentNoteBinding
 import com.gitlab.mudlej.MjPdfReader.ui.agents.AgentConversationLinks
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.snackbar.Snackbar
+import com.google.gson.JsonObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -88,6 +106,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -230,9 +249,91 @@ class AgentNoteViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /**
+     * A picture added to the message with +: from the glasses, the phone's
+     * camera or the gallery. It shows over the comment, and in the big area when tapped, to draw on ([document]);
+     * Send sends it with the note and the comment.
+     */
+    internal class Attachment(val id: String, val photo: GlassesPhoto, val bitmap: Bitmap, val document: AnnotationDocument)
+
+    private val mutableAttachments = MutableStateFlow<List<Attachment>>(emptyList())
+    /** The pictures of the message, in the order they were added. */
+    internal val attachments: StateFlow<List<Attachment>> = mutableAttachments
+    /** The picture in the big area, to draw on; null for the note. */
+    internal val shownAttachment = MutableStateFlow<String?>(null)
+    /** While the glasses take a picture for the message. */
+    internal val takingGlassesPicture = MutableStateFlow(false)
+    /** Set when a picture for the message could not be read. */
+    internal val pictureUnreadable = MutableStateFlow(false)
+
+    /** Whether one more picture fits in the message ([MAX_ATTACHMENTS]). */
+    internal fun canAddPicture() =
+        mutableAttachments.value.size + (if (takingGlassesPicture.value) 1 else 0) < MAX_ATTACHMENTS
+
+    /** Adds [photo] to the message and shows it in the big area; false when it cannot be read. Off the main thread. */
+    internal fun addPicture(photo: GlassesPhoto): Boolean {
+        val bitmap = decodeBytesBounded(photo.bytes, MAX_ATTACHMENT_PIXELS) ?: return false
+        val attachment = Attachment(UUID.randomUUID().toString(), photo, bitmap, AnnotationDocument(bitmap.width, bitmap.height))
+        mutableAttachments.update { it + attachment }
+        shownAttachment.value = attachment.id
+        return true
+    }
+
+    internal fun removePicture(id: String) {
+        mutableAttachments.update { list -> list.filterNot { it.id == id } }
+        if (shownAttachment.value == id) shownAttachment.value = null
+    }
+
+    /**
+     * Hold Send › Send with a phone photo or a gallery picture (the send buttons from before, on a
+     * hold): the message goes as soon as the picture is in; cleared when none comes.
+     */
+    internal var sendWithNextPicture = false
+    /** Set when the message went by itself once its glasses picture came (hold Send › Send with a glasses picture). */
+    internal val sentWithPicture = MutableStateFlow(false)
+    /** Whether the last glasses picture was to be sent at once, so Try again does the same. */
+    private var glassesThenSend = false
+
+    /**
+     * The glasses take a picture for the message; [thenSend]: the message goes once it is in (hold Send › Send with a
+     * glasses picture). [pictureFailure] says why when none comes; then nothing is sent.
+     */
+    internal fun addGlassesPicture(thenSend: Boolean = glassesThenSend) {
+        if (takingGlassesPicture.value || !canAddPicture()) return
+        glassesThenSend = thenSend
+        takingGlassesPicture.value = true
+        val app = getApplication<Application>()
+        AgentNotes.ioScope.launch {
+            try {
+                if (!addPicture(glassesCamera(app).takePhoto())) pictureUnreadable.value = true
+                else if (thenSend) viewModelScope.launch {
+                    takingGlassesPicture.value = false
+                    if (send()) sentWithPicture.value = true
+                }
+            } catch (error: GlassesCameraException) {
+                Log.w(AgentNotes.TAG, "glasses picture failed: ${error.problem}")
+                pictureFailure.value = error.problem
+            } catch (error: Exception) {
+                Log.w(AgentNotes.TAG, "glasses picture failed: ${error.javaClass.simpleName}")
+                pictureUnreadable.value = true
+            } finally {
+                takingGlassesPicture.value = false
+            }
+        }
+    }
+
     var message = ""
     var messageDirty = false
-    /** A new note opens in Scroll, so one finger moves through it until a drawing tool is picked. */
+    /** A page from the reader: the session it is sent to (Answered by), or null for any agent (the waker's choice). */
+    internal var pageSession: SendToAgent.Recipient? = null
+    /** A session picture: the new session chosen on its chip, when it is not the one it was taken for. */
+    internal var sessionStart: StudySessionStart.Start? = null
+    /**
+     * A page from the reader or an agent note: a new session chosen on its chip; Send starts it with this note, as
+     * hold Send does, and the chip goes back.
+     */
+    internal var replyStart: StudySessionStart.Start? = null
+    /** A note opens in Scroll, so one finger moves through it until a drawing tool is picked. */
     var mode = AnnotationCanvasView.Mode.SCROLL
     var color = INK
 
@@ -295,11 +396,9 @@ class AgentNoteViewModel(application: Application) : AndroidViewModel(applicatio
             if (it.imageWidth == bitmap.width && it.imageHeight == bitmap.height) it
             else it.scaledTo(bitmap.width, bitmap.height, decoded.sourceWidth, decoded.sourceHeight)
         }
-        if (draft != null) {
-            message = draft.message
-            mode = AnnotationCanvasView.Mode.entries.firstOrNull { it.name.equals(draft.tool, ignoreCase = true) }
-                ?: AnnotationCanvasView.Mode.PEN
-        }
+        // The draft keeps the comment and drawing, not the tool: a note always opens with the hand, so a finger
+        // scrolls instead of drawing, unless a page from the reader brought its tool (startWith).
+        if (draft != null) message = draft.message
         val document = restored ?: AnnotationDocument(bitmap.width, bitmap.height, decoded.sourceWidth, decoded.sourceHeight)
         document.markSaved()
         if (note.openedAt == null && !note.isPhonePage) {
@@ -339,19 +438,26 @@ class AgentNoteViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /**
-     * Sends the reply; [withPicture] first takes a picture with the glasses and sends it with the
-     * reply. It runs in the background: the reply takes the drawing and the comment as they are now
-     * (the comment field empties at once), and the note stays usable while the picture is taken and
-     * the reply is sent. When no picture comes nothing is sent ([pictureFailure] says why) and the
-     * comment comes back unless a new one was typed. Whether a send started.
+     * Sends the reply, with the pictures added with + ([attachments]), each as drawn on. It runs in the background:
+     * the reply takes the drawing, the comment and the pictures as they are now (the message box empties at once),
+     * and the note stays usable while the reply is sent. When it cannot be sent the comment and pictures come back
+     * unless new ones were added. Whether a send started.
      */
-    fun send(withPicture: Boolean = false): Boolean {
+    internal fun send(newSession: StudySessionStart.Start? = null): Boolean {
         // One reply at a time: Send waits while the previous one is on its way.
         if (mutableState.value is AgentNoteScreenState.Sending) return false
         val ready = currentReady() ?: return false
         if (ready.readOnly) return false
-        val picture = withPicture && !ready.note.isPhonePage
-        mutableState.value = AgentNoteScreenState.Sending(ready, takingPicture = picture)
+        val chosenStart = replyStart.takeIf { newSession == null && !ready.note.isSessionPicture }
+        val startNew = newSession ?: chosenStart
+        // The pictures with what is drawn on each now (drawing on goes into the next message, not this one).
+        val added = mutableAttachments.value
+        val pictures = added.map { attachment ->
+            attachment to (runCatching { AnnotationDocument.fromJson(attachment.document.toJson()) }.getOrNull() ?: attachment.document)
+        }
+        mutableAttachments.value = emptyList()
+        shownAttachment.value = null
+        mutableState.value = AgentNoteScreenState.Sending(ready)
         val app = getApplication<Application>()
         val comment = message.trim().takeIf(String::isNotEmpty)
         val strokes = ready.document.toJson()
@@ -376,42 +482,132 @@ class AgentNoteViewModel(application: Application) : AndroidViewModel(applicatio
             store.clearDraft(ready.note.noteId)
             ready.document.markSaved()
         }
-        /** Nothing was sent: the comment comes back unless a new one was typed meanwhile. */
+        /** Nothing was sent: the comment and pictures come back unless new ones were added meanwhile. */
         fun keepComment() {
             if (comment != null && message.isBlank()) {
                 message = comment
                 messageDirty = true
             }
+            if (added.isNotEmpty() && mutableAttachments.value.isEmpty()) mutableAttachments.value = added
         }
         AgentNotes.ioScope.launch {
-            val photo: GlassesPhoto? = if (!picture) null else try {
-                glassesCamera(app).takePhoto()
-            } catch (error: GlassesCameraException) {
-                Log.w(AgentNotes.TAG, "glasses picture failed: ${error.problem}")
-                if (stillShown()) {
-                    keepComment()
-                    mutableState.value = ready
-                    pictureFailure.value = error.problem
-                }
-                return@launch
-            }
-            if (photo != null && stillShown()) mutableState.value = AgentNoteScreenState.Sending(ready)
             val result = try {
+                // Each picture as drawn on; one with nothing drawn on it as it came.
+                val shots = pictures.map { (attachment, drawing) ->
+                    if (drawing.isEmpty) attachment.bitmap else AnnotationCanvasView.renderComposite(attachment.bitmap, drawing)
+                }
+                val photos = added.map { it.photo }
                 val composite = AnnotationCanvasView.renderComposite(ready.bitmap, drawing)
                 val png = ByteArrayOutputStream().use { output ->
                     composite.compress(Bitmap.CompressFormat.PNG, 100, output)
                     output.toByteArray()
                 }
+                if (startNew != null) {
+                    // Hold Send › a new session, or a new session chosen on the chip: the note as
+                    // it is now, with the drawing, the comment and a picture if one was taken, is the first page of a
+                    // new session started as chosen there; the note gets no reply.
+                    val pageId = UUID.randomUUID().toString()
+                    val image = if (shots.isEmpty()) composite else stackPictures(listOf(composite) + shots).also {
+                        composite.recycle()
+                    }
+                    val asJpeg = shots.isNotEmpty() || ready.note.mediaType.equals("image/jpeg", ignoreCase = true)
+                    val pageBytes = if (!asJpeg) png else ByteArrayOutputStream().use { output ->
+                        image.compress(Bitmap.CompressFormat.JPEG, StudySessionStart.PICTURE_JPEG_QUALITY, output)
+                        output.toByteArray()
+                    }
+                    val pictureLine = pagePictureLine(photos.map { it.capture })
+                    val pref = Preferences(PreferenceManager.getDefaultSharedPreferences(app))
+                    val page = AgentNote(
+                        noteId = pageId,
+                        createdAt = java.time.Instant.now().toString(),
+                        title = ready.note.title,
+                        message = StudySessionStart.noteMessage(StudyModeControls.studyModePrompt(pref), pageId,
+                            ready.note.title, ready.note.shownMessage, comment, pictureLine),
+                        mediaType = if (asJpeg) "image/jpeg" else "image/png",
+                        imageWidth = image.width,
+                        imageHeight = image.height,
+                        imageBytes = pageBytes.size.toLong(),
+                        origin = StudySessionStart.pictureOrigin(startNew.agent, startNew.where).apply {
+                            comment?.let { addProperty("comment", it) }
+                        },
+                    )
+                    image.recycle()
+                    val created = try {
+                        AgentNotes.api(app).createNote(page, pageBytes, strokeCount)
+                    } catch (error: IOException) {
+                        Log.w(AgentNotes.TAG, "new session page not sent: ${error.javaClass.simpleName}")
+                        if (stillShown()) {
+                            keepComment()
+                            mutableState.value = ready
+                            pageSendFailure.value = true
+                        }
+                        return@launch
+                    }
+                    val store = AgentNotes.store(app)
+                    store.saveNote(created, pageBytes)
+                    settleDraft(store)
+                    Log.i(AgentNotes.TAG, "new session page sent bytes=${pageBytes.size} strokes=$strokeCount")
+                    // The chip's choice is used: the next reply goes as the chip says by default again.
+                    if (chosenStart != null && replyStart == chosenStart) replyStart = null
+                    if (stillShown()) {
+                        mutableState.value = ready
+                        newSessionSent.value = startNew
+                    }
+                    return@launch
+                }
                 if (ready.note.isPhonePage) {
                     // A page from the reader: Send creates a note from this phone (each later Send a new one).
+                    // The pictures added with + go under the page; with a session chosen, the page is that
+                    // session's (agent-notes.md, "Pages sent to one session").
                     val first = ready.note.isUnsentPhonePage
+                    val image = if (shots.isEmpty()) composite else stackPictures(listOf(composite) + shots).also {
+                        composite.recycle()
+                    }
+                    val session = pageSession
+                    val pageId = if (first) ready.note.noteId else UUID.randomUUID().toString()
+                    val pageMessage = listOfNotNull(comment, pagePictureLine(photos.map { it.capture }))
+                        .joinToString("\n").ifEmpty { null }
+                    // A glasses picture that starts a session (6 Dec 2026): its first Send carries the session's prompt
+                    // (the comment is kept in the origin, to show) and goes to no existing session; a later Send is an
+                    // ordinary page, starting nothing.
+                    // One sent to a running session chosen on its chip is an ordinary page of that session.
+                    val sessionPicture = ready.note.isSessionPicture
+                    val startsSession = sessionPicture && first && session == null
+                    val start = sessionStart
+                    val pageOrigin = when {
+                        !sessionPicture -> ready.note.origin
+                        startsSession -> (if (start == null) ready.note.origin?.deepCopy() else StudySessionStart.withStart(ready.note.origin, start))
+                            ?.apply { comment?.let { addProperty("comment", it) } }
+                        else -> JsonObject().apply { addProperty("kind", AgentNote.PHONE_PAGE) }
+                    }
+                    // A glasses picture goes as JPEG, full size: a PNG of a 3264×2448 photo would be about 15 MB. So
+                    // does a page with pictures under it. A blank page alone stays PNG: text on white.
+                    val asJpeg = (sessionPicture && !ready.note.isSessionCard) || shots.isNotEmpty()
+                    val pageBytes = when {
+                        image === composite && !asJpeg -> png
+                        !asJpeg -> ByteArrayOutputStream().use { output ->
+                            image.compress(Bitmap.CompressFormat.PNG, 100, output)
+                            output.toByteArray()
+                        }
+                        else -> jpeg(image)
+                    }
                     val page = ready.note.copy(
-                        noteId = if (first) ready.note.noteId else UUID.randomUUID().toString(),
-                        message = comment, imageWidth = composite.width, imageHeight = composite.height,
+                        noteId = pageId,
+                        mediaType = if (asJpeg) "image/jpeg" else "image/png",
+                        imageBytes = pageBytes.size.toLong(),
+                        message = if (startsSession) {
+                            val pref = Preferences(PreferenceManager.getDefaultSharedPreferences(app))
+                            StudySessionStart.pictureMessage(StudyModeControls.studyModePrompt(pref), pageId, pageMessage,
+                                card = ready.note.isSessionCard)
+                        } else pageMessage,
+                        imageWidth = image.width, imageHeight = image.height,
+                        origin = if (session == null || startsSession) pageOrigin else (pageOrigin?.deepCopy() ?: JsonObject()).apply {
+                            addProperty("conversation_id", session.sessionId)
+                        },
                     )
-                    composite.recycle()
+                    image.recycle()
                     val created = try {
-                        AgentNotes.api(app).createNote(page, png, strokeCount)
+                        AgentNotes.api(app).createNote(page, pageBytes, strokeCount)
                     } catch (error: IOException) {
                         Log.w(AgentNotes.TAG, "page note not sent: ${error.javaClass.simpleName}")
                         if (stillShown()) {
@@ -428,6 +624,28 @@ class AgentNoteViewModel(application: Application) : AndroidViewModel(applicatio
                     if (stillShown()) mutableState.value = AgentNoteScreenState.Sent(ready, delivered = true)
                     return@launch
                 }
+                // Each picture as it came when nothing is drawn on it (and it is not too large), else as drawn on.
+                fun asSent(index: Int): GlassesPhoto {
+                    val (attachment, drawing) = pictures[index]
+                    val original = attachment.photo
+                    return if (drawing.isEmpty && original.bytes.size <= MAX_ORIGINAL_PHOTO_BYTES) original
+                    else GlassesPhoto(jpeg(shots[index]), original.capture)
+                }
+                // Several pictures go apart where the server takes several photos with a reply,
+                // else one under the other in one picture; one picture goes as it came.
+                val apart = pictures.size > 1 && runCatching {
+                    AgentNoteServerCapabilities.shared.has(AGENT_NOTE_REPLY_PHOTO_LISTS_CAPABILITY, AgentNotes.api(app)::capabilities)
+                }.getOrDefault(false)
+                val sentPhotos: List<GlassesPhoto> = when {
+                    pictures.isEmpty() -> emptyList()
+                    pictures.size == 1 && pictures[0].second.isEmpty -> listOf(pictures[0].first.photo)
+                    apart -> pictures.indices.map(::asSent)
+                    else -> listOf(GlassesPhoto(
+                        jpeg(if (shots.size == 1) shots[0] else stackPictures(shots)),
+                        photos.joinToString(",") { it.capture }.take(MAX_CAPTURE_CHARACTERS),
+                    ))
+                }
+                val photo = sentPhotos.firstOrNull()
                 val local = LocalAgentNoteReply(
                     replyId = UUID.randomUUID().toString(),
                     noteId = ready.note.noteId,
@@ -440,15 +658,16 @@ class AgentNoteViewModel(application: Application) : AndroidViewModel(applicatio
                     sent = false,
                     photoMediaType = photo?.mediaType,
                     photoCapture = photo?.capture,
+                    morePhotos = sentPhotos.drop(1).map { AgentNoteReplyPhotoMeta(it.mediaType, it.capture) },
                     // What an agent may use is chosen when its session starts (New session), not per reply.
                     sources = null,
                 )
                 composite.recycle()
                 val store = AgentNotes.store(app)
-                store.queueReply(local, png, strokes, photo?.bytes)
+                store.queueReply(local, png, strokes, photo?.bytes, sentPhotos.drop(1).map { it.bytes })
                 settleDraft(store)
                 Log.i(AgentNotes.TAG, "agent note reply queued bytes=${png.size} strokes=$strokeCount markers=$markerCount " +
-                    "photo=${photo?.bytes?.size ?: 0}")
+                    "photos=${sentPhotos.map { it.bytes.size }}")
                 val server = AgentNotes.sync(app).sendReply(local)
                 if (server != null && (server.listening != AgentNoteListening.UNKNOWN || server.wake != null)) {
                     mutableCoverer.value = server.coverer
@@ -487,6 +706,8 @@ class AgentNoteViewModel(application: Application) : AndroidViewModel(applicatio
     )
     /** Set when a page from the reader could not reach the server; the marks and comment are kept. */
     val pageSendFailure = MutableStateFlow(false)
+    /** Set when the note went to a new session (hold Send): the session that starts with it. */
+    internal val newSessionSent = MutableStateFlow<StudySessionStart.Start?>(null)
 
     class Decoded(val bitmap: Bitmap, val sourceWidth: Int, val sourceHeight: Int)
 
@@ -494,6 +715,78 @@ class AgentNoteViewModel(application: Application) : AndroidViewModel(applicatio
         /** The one drawing colour, black (0xRRGGBB); the screen has no colour choice. */
         const val INK = 0x000000
         const val MAX_DECODED_PIXELS = 12_000_000L
+        /** At most this many pictures go with one message. */
+        const val MAX_ATTACHMENTS = 4
+        /** A picture of the message is decoded to at most this many pixels: four of them stay light, and sharp enough. */
+        const val MAX_ATTACHMENT_PIXELS = 4_000_000L
+        /** The server takes images up to this many pixels a side (agent-notes.md, "Reply photos"). */
+        const val MAX_PICTURE_SIDE = 8192
+        /** A picture sent apart goes as it came up to this size; a larger one is sent at its decoded size. */
+        private const val MAX_ORIGINAL_PHOTO_BYTES = 3 * 1024 * 1024
+        /** The server takes a photo's capture name up to this many characters. */
+        const val MAX_CAPTURE_CHARACTERS = 128
+        private const val STACK_GAP = 16
+
+        fun decodeBytesBounded(bytes: ByteArray, maxPixels: Long): Bitmap? {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = agentNoteSampleSize(bounds.outWidth, bounds.outHeight, maxPixels)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        }
+
+        /**
+         * [images] one under the other on white, [STACK_GAP] apart, each as wide as the first; all scaled down when
+         * that would be taller than the server takes ([MAX_PICTURE_SIDE]).
+         */
+        fun stackPictures(images: List<Bitmap>): Bitmap {
+            val ratios = images.map { it.height.toDouble() / it.width.coerceAtLeast(1) }
+            val gaps = STACK_GAP * (images.size - 1)
+            var width = images.first().width.coerceIn(1, MAX_PICTURE_SIDE)
+            if (width * ratios.sum() + gaps > MAX_PICTURE_SIDE) {
+                width = ((MAX_PICTURE_SIDE - gaps) / ratios.sum()).toInt().coerceAtLeast(1)
+            }
+            val heights = ratios.map { (it * width).toInt().coerceAtLeast(1) }
+            val out = Bitmap.createBitmap(width, heights.sum() + gaps, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(out)
+            canvas.drawColor(android.graphics.Color.WHITE)
+            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+            var top = 0
+            images.forEachIndexed { index, image ->
+                canvas.drawBitmap(image, null, android.graphics.Rect(0, top, width, top + heights[index]), paint)
+                top += heights[index] + STACK_GAP
+            }
+            return out
+        }
+
+        fun jpeg(image: Bitmap): ByteArray = ByteArrayOutputStream().use { output ->
+            image.compress(Bitmap.CompressFormat.JPEG, StudySessionStart.PICTURE_JPEG_QUALITY, output)
+            output.toByteArray()
+        }
+
+        /**
+         * The line a page or a new session's note gets for the pictures under it (by their capture names: the phone
+         * camera's PHONE_, the gallery's GALLERY_, else the glasses'); null for none.
+         */
+        fun pagePictureLine(captures: List<String>): String? {
+            fun from(capture: String) = when {
+                capture.startsWith("PHONE_") -> "a photo from my phone"
+                capture.startsWith(PictureSource.GALLERY_CAPTURE) -> "a picture from my phone's gallery"
+                else -> "a picture from my glasses"
+            }
+            return when (captures.size) {
+                0 -> null
+                1 -> when {
+                    captures[0].startsWith("PHONE_") -> PAGE_PHONE_PICTURE_LINE
+                    captures[0].startsWith(PictureSource.GALLERY_CAPTURE) -> PAGE_GALLERY_PICTURE_LINE
+                    else -> PAGE_PICTURE_LINE
+                }
+                else -> "Under the page, one under the other: " + captures.joinToString("; ", transform = ::from) + "."
+            }
+        }
 
         fun decodeBounded(file: File): Decoded {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -534,6 +827,8 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
     private var messageLong = false
     /** Set while the comment field is filled from the view model, so that is not a user edit. */
     private var fillingComment = false
+    private var composerOpen = false
+    private var keyboardShown = false
     private var noteTitle: String? = null
     /** All notes, oldest first (the arrows' order), and this note's place in them. */
     private var conversation: List<AgentNote> = emptyList()
@@ -548,8 +843,291 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
     /** The note on screen, so a second arrival of it does not open it again. */
     val shownNoteId: String? get() = noteId.takeIf { replyId == null }
 
+    /** Where the camera app saves a photo for the message (+ › Phone camera), while it is open. */
+    private var phonePhotoFile: File? = null
+    private val phoneCamera = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val file = phonePhotoFile
+        phonePhotoFile = null
+        if (file == null) return@registerForActivityResult
+        if (!taken || !file.isFile || file.length() == 0L) {
+            file.delete()
+            viewModel.sendWithNextPicture = false
+            return@registerForActivityResult
+        }
+        val shown = viewModel
+        lifecycleScope.launch {
+            val added = withContext(Dispatchers.IO) {
+                try {
+                    runCatching { shown.addPicture(PictureSource.phonePhoto(file)) }.getOrDefault(false)
+                } finally {
+                    file.delete()
+                }
+            }
+            if (added) {
+                sendIfAsked(shown)
+            } else {
+                shown.sendWithNextPicture = false
+                AppSnackbar.make(binding.root, R.string.agent_note_picture_not_added, Snackbar.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** + › Gallery: the photo picker's choices join the message, up to [AgentNoteViewModel.MAX_ATTACHMENTS]. */
+    private val galleryPicker = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(AgentNoteViewModel.MAX_ATTACHMENTS),
+    ) { uris ->
+        val shown = viewModel
+        if (uris.isEmpty()) {
+            shown.sendWithNextPicture = false
+            return@registerForActivityResult
+        }
+        lifecycleScope.launch {
+            var unreadable = false
+            var full = false
+            var any = false
+            withContext(Dispatchers.IO) {
+                for (uri in uris) {
+                    if (!shown.canAddPicture()) {
+                        full = true
+                        break
+                    }
+                    val added = runCatching { shown.addPicture(PictureSource.galleryPhoto(this@AgentNoteActivity, uri)) }.getOrDefault(false)
+                    if (added) any = true else unreadable = true
+                }
+            }
+            if (any) sendIfAsked(shown) else shown.sendWithNextPicture = false
+            when {
+                unreadable -> AppSnackbar.make(binding.root, R.string.agent_note_picture_not_added, Snackbar.LENGTH_LONG).show()
+                full -> AppSnackbar.make(binding.root, getString(R.string.agent_note_pictures_full, AgentNoteViewModel.MAX_ATTACHMENTS),
+                    Snackbar.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun pickGalleryPictures() {
+        try {
+            galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } catch (_: android.content.ActivityNotFoundException) {
+            viewModel.sendWithNextPicture = false
+            AppSnackbar.make(binding.root, R.string.agent_note_picture_not_added, Snackbar.LENGTH_LONG).show()
+        }
+    }
+
+    /** + › Phone camera: the camera app takes the photo, and it joins the message. */
+    private fun takePhonePicture() {
+        val file = PictureSource.cameraFile(this)
+        phonePhotoFile = file
+        try {
+            phoneCamera.launch(FileProvider.getUriForFile(this, "$packageName.fileprovider", file))
+        } catch (_: android.content.ActivityNotFoundException) {
+            phonePhotoFile = null
+            viewModel.sendWithNextPicture = false
+            AppSnackbar.make(binding.root, R.string.feedback_picture_no_camera, Snackbar.LENGTH_LONG).show()
+        }
+    }
+
+    /** +: a picture for the message, from the glasses, the phone's camera or the gallery. */
+    private fun showAddMenu() {
+        val shown = viewModel
+        if (!shown.canAddPicture()) {
+            AppSnackbar.make(binding.root, getString(R.string.agent_note_pictures_full, AgentNoteViewModel.MAX_ATTACHMENTS),
+                Snackbar.LENGTH_LONG).show()
+            return
+        }
+        androidx.appcompat.widget.PopupMenu(this, binding.agentNoteAdd).apply {
+            menu.add(0, ADD_GLASSES, 0, R.string.agent_note_add_glasses_picture).setIcon(R.drawable.ic_composer_glasses)
+            menu.add(0, ADD_PHONE_CAMERA, 1, R.string.agent_note_picture_source_phone).setIcon(R.drawable.ic_composer_camera)
+            menu.add(0, ADD_GALLERY, 2, R.string.agent_note_picture_source_gallery).setIcon(R.drawable.ic_composer_gallery)
+            setForceShowIcon(true)
+            setOnMenuItemClickListener { item ->
+                hideKeyboard()
+                shown.sendWithNextPicture = false
+                when (item.itemId) {
+                    ADD_GLASSES -> shown.addGlassesPicture(thenSend = false)
+                    ADD_PHONE_CAMERA -> takePhonePicture()
+                    ADD_GALLERY -> pickGalleryPictures()
+                }
+                true
+            }
+            show()
+        }
+    }
+
+    /**
+     * Hold Send: send with a picture taken or picked now (glasses, phone camera, gallery), with the pictures already
+     * added, or send to a new session.
+     */
+    private fun showSendMenu(): Boolean {
+        val ready = boundReady
+        if (ready == null || ready.readOnly || !binding.agentNoteSend.isEnabled) return false
+        val shown = viewModel
+        val room = shown.canAddPicture()
+        androidx.appcompat.widget.PopupMenu(this, binding.agentNoteSend, Gravity.END).apply {
+            menu.add(0, ADD_GLASSES, 0, R.string.agent_note_send_with_glasses_picture).setIcon(R.drawable.ic_send_with_glasses).isEnabled = room
+            menu.add(0, ADD_PHONE_CAMERA, 1, R.string.agent_note_send_with_phone_picture).setIcon(R.drawable.ic_send_with_picture).isEnabled = room
+            menu.add(0, ADD_GALLERY, 2, R.string.agent_note_send_with_gallery_picture).setIcon(R.drawable.ic_send_with_gallery).isEnabled = room
+            menu.add(0, SEND_NEW_SESSION, 3, R.string.agent_note_send_to_new_session).setIcon(R.drawable.ic_comment_add)
+            setForceShowIcon(true)
+            setOnMenuItemClickListener { item ->
+                hideKeyboard()
+                shown.sendWithNextPicture = item.itemId == ADD_PHONE_CAMERA || item.itemId == ADD_GALLERY
+                when (item.itemId) {
+                    ADD_GLASSES -> shown.addGlassesPicture(thenSend = true)
+                    ADD_PHONE_CAMERA -> takePhonePicture()
+                    ADD_GALLERY -> pickGalleryPictures()
+                    SEND_NEW_SESSION -> sendToNewSession()
+                }
+                true
+            }
+            show()
+        }
+        return true
+    }
+
+    /** Hold Send › Send with a phone photo or a gallery picture: the message goes now that its picture is in. */
+    private fun sendIfAsked(shown: AgentNoteViewModel) {
+        if (!shown.sendWithNextPicture) return
+        shown.sendWithNextPicture = false
+        if (shown.send() && shown === viewModel) fillComment("")
+    }
+
+    /** The picture in the big area: the note, or the message's picture chosen over the comment. */
+    private var canvasDocument: AnnotationDocument? = null
+    /** Where each picture was zoomed and scrolled, so going back to one finds it as it was left. */
+    private val viewports = java.util.IdentityHashMap<AnnotationDocument, AnnotationCanvasView.Viewport?>()
+    /** Small copies of the pictures for the strip over the comment. */
+    private val thumbnailBases = java.util.WeakHashMap<Bitmap, Bitmap>()
+
+    /** The big area shows the note or the message's picture chosen in the strip ([force]: set it again). */
+    private fun showCanvas(force: Boolean = false) {
+        val ready = boundReady ?: return
+        val attachment = viewModel.attachments.value.firstOrNull { it.id == viewModel.shownAttachment.value }
+        val document = attachment?.document ?: ready.document
+        if (!force && document === canvasDocument) return
+        val canvas = binding.agentNoteCanvas
+        canvasDocument?.let { viewports[it] = canvas.viewport }
+        canvasDocument = document
+        canvas.setContent(attachment?.bitmap ?: ready.bitmap, document)
+        // Links are fractions of the picture, so they hold at any decoded size; a reply is drawn on the
+        // note's picture, so they hold there too while its shape is the note's. A picture of the message has none.
+        canvas.links = if (attachment != null) emptyList() else ready.note.links.takeIf {
+            ready.note.imageWidth <= 0 || ready.note.imageHeight <= 0 || ready.bitmap.width <= 0 ||
+                kotlin.math.abs(ready.bitmap.height.toFloat() / ready.bitmap.width -
+                    ready.note.imageHeight.toFloat() / ready.note.imageWidth) < 0.01f
+        }.orEmpty()
+        viewports[document]?.let { canvas.viewport = it }
+        updateUndoRedo()
+    }
+
+    /**
+     * The message's pictures over the comment: the note first, then each picture with its x, the one in the big area
+     * framed; a turning wheel while the glasses take one. Hidden while the message has none.
+     */
+    private fun showAttachments() {
+        val shown = viewModel
+        val ready = boundReady
+        val added = shown.attachments.value
+        val taking = shown.takingGlassesPicture.value
+        val strip = binding.agentNoteAttachments
+        strip.removeAllViews()
+        val visible = ready != null && !ready.readOnly && (added.isNotEmpty() || taking)
+        binding.agentNoteAttachmentsScroll.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible && ready != null) {
+            val showing = shown.shownAttachment.value
+            strip.addView(attachmentThumb(ready.bitmap, ready.document, getString(R.string.agent_note_attachment_note),
+                selected = showing == null, label = true, onTap = { shown.shownAttachment.value = null }))
+            added.forEachIndexed { index, attachment ->
+                strip.addView(attachmentThumb(attachment.bitmap, attachment.document,
+                    getString(R.string.agent_note_attachment_picture, index + 1), selected = attachment.id == showing,
+                    onTap = { shown.shownAttachment.value = attachment.id },
+                    remove = getString(R.string.agent_note_attachment_remove, index + 1) to { shown.removePicture(attachment.id) }))
+            }
+            if (taking) {
+                strip.addView(FrameLayout(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(THUMB_DP), dp(THUMB_DP)).apply { marginEnd = dp(8) }
+                    contentDescription = getString(R.string.agent_note_taking_picture)
+                    background = ContextCompat.getDrawable(context, R.drawable.agent_note_attachment_selected)
+                    addView(ProgressBar(context).apply { isIndeterminate = true },
+                        FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+                })
+            }
+        }
+        showCanvas()
+        updateSendEnabled()
+    }
+
+    private fun attachmentThumb(
+        bitmap: Bitmap, document: AnnotationDocument, name: String, selected: Boolean, label: Boolean = false,
+        onTap: () -> Unit, remove: Pair<String, () -> Unit>? = null,
+    ): View {
+        val radius = dp(10).toFloat()
+        return FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(THUMB_DP), dp(THUMB_DP)).apply { marginEnd = dp(8) }
+            contentDescription = name
+            isSelected = selected
+            setOnClickListener { onTap() }
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radius)
+                }
+            }
+            clipToOutline = true
+            addView(ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                setImageBitmap(thumbnail(bitmap, document))
+            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            if (label) {
+                addView(TextView(context).apply {
+                    text = name
+                    gravity = Gravity.CENTER
+                    textSize = 11f
+                    setTextColor(android.graphics.Color.WHITE)
+                    setBackgroundColor(0x99000000.toInt())
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+            }
+            remove?.let { (description, action) ->
+                addView(ImageButton(context).apply {
+                    setImageResource(R.drawable.ic_close)
+                    imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+                    background = ContextCompat.getDrawable(context, R.drawable.agent_note_attachment_remove)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    contentDescription = description
+                    setOnClickListener { action() }
+                }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(3), dp(3), 0) })
+            }
+            if (selected) foreground = ContextCompat.getDrawable(context, R.drawable.agent_note_attachment_selected)
+        }
+    }
+
+    /** A small copy of [bitmap] with what is drawn on it. */
+    private fun thumbnail(bitmap: Bitmap, document: AnnotationDocument): Bitmap {
+        val base = thumbnailBases.getOrPut(bitmap) {
+            val scale = (dp(THUMB_DP).toFloat() / minOf(bitmap.width, bitmap.height).coerceAtLeast(1)).coerceAtMost(1f)
+            Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+        }
+        return if (document.isEmpty) base else AnnotationCanvasView.renderComposite(base, document)
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    /** Send waits while the previous reply is on its way, and while the glasses take a picture for this one. */
+    private var sendingNow = false
+    private fun updateSendEnabled() {
+        binding.agentNoteSend.isEnabled = !sendingNow && !viewModel.takingGlassesPicture.value
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        phonePhotoFile?.let { outState.putString(STATE_PHONE_PHOTO, it.path) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        phonePhotoFile = savedInstanceState?.getString(STATE_PHONE_PHOTO)?.let(::File)
         binding = ActivityAgentNoteBinding.inflate(layoutInflater)
         setContentView(binding.root)
         // Android 15+ draws the app under the status and navigation bars: keep the title bar and tools clear of them.
@@ -559,14 +1137,26 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            // The keyboard went away (Back, or its own button): the message box folds back to one line.
+            val keyboard = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (keyboardShown && !keyboard && binding.agentNoteCommentField.hasFocus()) {
+                binding.agentNoteCommentField.post { binding.agentNoteCommentField.clearFocus() }
+            }
+            keyboardShown = keyboard
             insets
         }
         setSupportActionBar(binding.agentNoteToolbar)
-        // One shape always: Home, the notes pager (‹ 41 / 57 ›), Back and Forward where the reader has
-        // them, and the menu. The title is the note's tab, as a document's is.
+        // One shape always: Home, All notes, the notes pager (‹ 41 / 57 ›), and Back and Forward where the
+        // reader has them. The title is the note's tab, as a document's is.
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         supportActionBar?.setHomeAsUpIndicator(R.drawable.ic_home)
         supportActionBar?.setDisplayShowTitleEnabled(false)
+        // Next to Home: back to the list of agent notes.
+        // With a new note waiting (its dot), the button opens that note; else the list.
+        binding.agentNoteAllNotes.setOnClickListener {
+            if (waiting.isNotEmpty()) openWaitingNote() else startActivity(AgentNotesListActivity.intent(this))
+        }
+        TooltipCompat.setTooltipText(binding.agentNoteAllNotes, getString(R.string.agent_notes))
         binding.agentNotePrevious.setOnClickListener { step(-1) }
         binding.agentNoteNext.setOnClickListener { step(1) }
         TooltipCompat.setTooltipText(binding.agentNotePrevious, getString(R.string.agent_note_previous))
@@ -597,7 +1187,7 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
                     waiting = notes.filter { it.noteId != noteId }
                     // A note that arrives is one arrow away as soon as it is here.
                     boundReady?.let { loadConversation(it.note) }
-                    invalidateOptionsMenu()
+                    showWaitingDot()
                 }
             }
         }
@@ -655,6 +1245,25 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
                 launch { shown.answer.collect { updateAnswerLine() } }
                 launch { shown.canChangeAnswerer.collect { updateAnswerLine() } }
                 launch { shown.serverReachable.collect { updateAnswerLine() } }
+                launch { shown.attachments.collect { showAttachments() } }
+                launch { shown.shownAttachment.collect { showAttachments() } }
+                launch { shown.takingGlassesPicture.collect { showAttachments() } }
+                launch {
+                    shown.sentWithPicture.collect { sent ->
+                        if (sent) {
+                            shown.sentWithPicture.value = false
+                            fillComment("")
+                        }
+                    }
+                }
+                launch {
+                    shown.pictureUnreadable.collect { unreadable ->
+                        if (unreadable) {
+                            shown.pictureUnreadable.value = false
+                            AppSnackbar.make(binding.root, R.string.agent_note_picture_not_added, Snackbar.LENGTH_LONG).show()
+                        }
+                    }
+                }
                 launch {
                     // An agent's note (not a page, not a past reply): ask once each time its screen
                     // comes up, unless the note was asked about in the last minute, and then every
@@ -668,6 +1277,16 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
                     } ?: return@launch
                     if (loaded.readOnly || loaded.note.isPhonePage) return@launch
                     shown.followListening(loaded.note.noteId)
+                }
+                launch {
+                    shown.newSessionSent.collect { start ->
+                        if (start != null) {
+                            shown.newSessionSent.value = null
+                            updateAnsweredByChip()
+                            AppSnackbar.make(binding.root, getString(R.string.agent_note_new_session_sent, newSessionName(start)),
+                                Snackbar.LENGTH_LONG).show()
+                        }
+                    }
                 }
                 launch {
                     shown.pageSendFailure.collect { failed ->
@@ -684,9 +1303,7 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
                             shown.pictureFailure.value = null
                             fillComment(shown.message)
                             AppSnackbar.make(binding.root, agentNotePictureProblemText(problem), Snackbar.LENGTH_LONG)
-                                .setAction(R.string.agent_note_send_without_picture) {
-                                    if (shown.send(withPicture = false)) fillComment("")
-                                }
+                                .setAction(R.string.agent_note_picture_try_again) { shown.addGlassesPicture() }
                                 .show()
                         }
                     }
@@ -705,6 +1322,33 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
     }
 
     /** Finds the notes for the arrows: all notes on the phone, in the order they were sent. */
+    /**
+     * The title line's button to what this note answers (agentNoteAnswered): your reply, opened as "Your reply" (the
+     * previous note with your marks, your words and your photo), or the page you sent. Hidden on your own replies and
+     * pages, and when nothing of yours came before the note.
+     */
+    private fun loadAnswered(ready: AgentNoteScreenState.Ready) {
+        val button = binding.agentNoteShowAnswered
+        button.visibility = View.GONE
+        if (ready.readOnly || ready.note.isPhonePage) return
+        val shownId = noteId
+        lifecycleScope.launch {
+            val answered = withContext(Dispatchers.IO) {
+                val store = AgentNotes.store(applicationContext)
+                runCatching { agentNoteAnswered(ready.note, store.notes(), store.repliesByNote()) }.getOrNull()
+            }
+            if (shownId != noteId || boundReady !== ready || answered == null) return@launch
+            TooltipCompat.setTooltipText(button, getString(R.string.agent_note_show_answered))
+            button.setOnClickListener {
+                startActivity(when (answered) {
+                    is AgentNoteAnswered.Reply -> replyIntent(this@AgentNoteActivity, answered.noteId, answered.replyId)
+                    is AgentNoteAnswered.Page -> intent(this@AgentNoteActivity, answered.noteId)
+                })
+            }
+            button.visibility = View.VISIBLE
+        }
+    }
+
     private fun loadConversation(note: AgentNote) {
         val shownId = noteId
         lifecycleScope.launch {
@@ -740,6 +1384,19 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
         button.alpha = if (enabled) 1f else DIMMED_ALPHA
     }
 
+    /**
+     * The dot on Agent notes while a note that arrived waits (the dot instead of a "New note"
+     * button); the button's description says how many.
+     */
+    private fun showWaitingDot() {
+        binding.agentNoteAllNotesDot.visibility = if (waiting.isEmpty()) View.GONE else View.VISIBLE
+        binding.agentNoteAllNotes.contentDescription = when (waiting.size) {
+            0 -> getString(R.string.agent_notes)
+            1 -> getString(R.string.agent_notes) + ": " + getString(R.string.agent_note_new)
+            else -> getString(R.string.agent_notes) + ": " + getString(R.string.agent_notes_new, waiting.size)
+        }
+    }
+
     /** The oldest note that waits: several are read in the order they came. */
     private fun openWaitingNote() {
         val next = waiting.firstOrNull() ?: return
@@ -752,6 +1409,9 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
     }
 
     private fun setUpTools() {
+        // One line with + and Send until the comment is tapped (see the layout).
+        binding.agentNoteCommentField.minimumHeight = (40 * resources.displayMetrics.density).toInt()
+        binding.agentNoteCommentField.setOnFocusChangeListener { _, focused -> foldComposer(open = focused) }
         binding.agentNoteCommentField.doAfterTextChanged { text ->
             if (fillingComment) return@doAfterTextChanged
             viewModel.message = text?.toString().orEmpty()
@@ -769,12 +1429,12 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             applyTool()
         }
         binding.agentNoteUndo.setOnClickListener {
-            boundReady?.document?.undo()
+            canvasDocument?.undo()
             binding.agentNoteCanvas.documentChanged()
             updateUndoRedo()
         }
         binding.agentNoteRedo.setOnClickListener {
-            boundReady?.document?.redo()
+            canvasDocument?.redo()
             binding.agentNoteCanvas.documentChanged()
             updateUndoRedo()
         }
@@ -782,10 +1442,12 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             hideKeyboard()
             if (viewModel.send()) fillComment("")
         }
-        binding.agentNoteSendWithPicture.setOnClickListener {
-            hideKeyboard()
-            if (viewModel.send(withPicture = true)) fillComment("")
-        }
+        // Hold Send: more ways to send (with a picture taken or picked now, or to a new session whose options are
+        // chosen again as in New session).
+        binding.agentNoteSend.setOnLongClickListener { showSendMenu() }
+        ViewCompat.replaceAccessibilityAction(binding.agentNoteSend, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+            getString(R.string.agent_note_send_options)) { _, _ -> showSendMenu() }
+        binding.agentNoteAdd.setOnClickListener { showAddMenu() }
         binding.agentNoteOpenConversation.setOnClickListener {
             boundReady?.note?.let { openConversation(it, viewModel.message, replied = false) }
         }
@@ -903,35 +1565,29 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             ).joinToString(" · ")
             updateHeader()
             loadConversation(ready.note)
-            val text = if (ready.readOnly) ready.replyMessage else ready.note.message
+            loadAnswered(ready)
+            val text = if (ready.readOnly) ready.replyMessage else ready.note.shownMessage
             binding.agentNoteMessage.text = text
             binding.agentNoteMessageRow.visibility = if (text.isNullOrBlank()) View.GONE else View.VISIBLE
             binding.agentNoteMessage.post { updateMessageToggle() }
             binding.agentNoteCanvas.readOnly = ready.readOnly
-            binding.agentNoteCanvas.setContent(ready.bitmap, ready.document)
+            canvasDocument = null
+            viewports.clear()
+            showCanvas(force = true)
             // Shown again by a reader's Back: zoomed and scrolled as when its link was followed.
             AgentNotePlace.fromJson(intent.getStringExtra(EXTRA_AGENT_NOTE_PLACE))
                 ?.takeIf { it.noteId == ready.note.noteId && it.replyId == replyId }?.let { place ->
                     place.zoom?.let { binding.agentNoteCanvas.viewport = AnnotationCanvasView.Viewport(it, place.left, place.top) }
                 }
             intent.removeExtra(EXTRA_AGENT_NOTE_PLACE)
-            // Links are fractions of the picture, so they hold at any decoded size; a reply is drawn on the
-            // note's picture, so they hold there too while its shape is the note's.
-            binding.agentNoteCanvas.links = ready.note.links.takeIf {
-                ready.note.imageWidth <= 0 || ready.note.imageHeight <= 0 || ready.bitmap.width <= 0 ||
-                    kotlin.math.abs(ready.bitmap.height.toFloat() / ready.bitmap.width -
-                        ready.note.imageHeight.toFloat() / ready.note.imageWidth) < 0.01f
-            }.orEmpty()
             binding.agentNoteTools.visibility = if (ready.readOnly) View.GONE else View.VISIBLE
-            // A page from the reader is the picture already; an agent's note can get one from the glasses.
-            binding.agentNoteSendWithPicture.visibility = if (ready.note.isPhonePage) View.GONE else View.VISIBLE
             fillComment(viewModel.message)
             applyTool()
             updateAnswerLine()
         }
         // A reply on its way runs in the background: the note stays usable, only Send waits for it.
-        binding.agentNoteSend.isEnabled = !sending
-        binding.agentNoteSendWithPicture.isEnabled = !sending
+        sendingNow = sending
+        showAttachments()
         updateUndoRedo()
     }
 
@@ -1066,51 +1722,287 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
      * choice goes to the server; the line follows its answer, and on failure a Snackbar says so and
      * the choice stays as it was.
      */
-    private fun showAnswerChoice() {
-        val ready = boundReady ?: return
-        val answer = viewModel.answer.value ?: return
-        val choices = agentNoteAnswerChoices(answer, ::getString)
-        val entries = choices.map { choice ->
-            if (choice.detail == null) choice.title else android.text.SpannableStringBuilder(choice.title).apply {
-                append("\n")
-                val start = length
-                append(choice.detail)
-                setSpan(android.text.style.RelativeSizeSpan(0.8f), start, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    /**
+     * A page from the reader: any agent, a new Claude Code, Codex or Antigravity session (or one on the server), or
+     * one of
+     * the sessions a reply waker can wake (last one sent to first).
+     */
+    private fun showPageSessionChoice() {
+        val app = applicationContext
+        lifecycleScope.launch {
+            val (sessions, serverOffered) = withContext(Dispatchers.IO) {
+                val listed = runCatching { SendToAgent.recipients(AgentNotes.api(app).wakers(), SendToAgent.lastSession(app)) }
+                    .onFailure { Log.w(AgentNotes.TAG, "agent sessions not listed: ${it.javaClass.simpleName}") }.getOrNull()
+                listed to serverRunsSessions(app)
             }
-        }
-        val shown = viewModel
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.agent_note_answer_choice_title)
-            .setSingleChoiceItems(entries.toTypedArray<CharSequence>(), choices.indexOfFirst { it.checked }) { dialog, index ->
-                dialog.dismiss()
-                val choice = choices[index]
-                if (choice.checked) return@setSingleChoiceItems
-                lifecycleScope.launch {
-                    val failure = shown.chooseAnswerer(ready.note.noteId, choice.agent) ?: return@launch
-                    if (isFinishing || isDestroyed) return@launch
-                    AppSnackbar.make(binding.root, agentNoteAnswerChangeFailure(failure), Snackbar.LENGTH_LONG).show()
+            if (isFinishing || isDestroyed) return@launch
+            if (sessions == null) {
+                AppSnackbar.make(binding.root, R.string.send_document_to_agent_offline, Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            AgentSessionKinds.remember(sessions)
+            val starts = newSessionStarts(serverOffered || viewModel.replyStart?.onServer == true)
+            val entries = listOf(getString(R.string.agent_note_page_any_agent_choice)) + starts.map(::newSessionName) +
+                sessions.map { it.choiceText }
+            val checked = viewModel.replyStart?.let { 1 + starts.indexOf(it) }
+                ?: viewModel.pageSession?.let { chosen -> sessions.indexOfFirst { it.sessionId == chosen.sessionId }.let { if (it < 0) 0 else 1 + starts.size + it } }
+                ?: 0
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this@AgentNoteActivity)
+                .setTitle(R.string.agent_note_answer_choice_title)
+                .setSingleChoiceItems(entries.toTypedArray<CharSequence>(), checked) { dialog, index ->
+                    dialog.dismiss()
+                    viewModel.replyStart = starts.getOrNull(index - 1)
+                    viewModel.pageSession = sessions.getOrNull(index - 1 - starts.size)
+                    viewModel.pageSession?.let { SendToAgent.rememberLast(app, it.sessionId) }
+                    viewModel.replyStart?.let(::rememberStart)
+                    updateAnsweredByChip()
                 }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    /** The new sessions a note can start: Claude Code, Codex and Antigravity on a computer, and the server's when it runs sessions. */
+    private fun newSessionStarts(serverOffered: Boolean): List<StudySessionStart.Start> = buildList {
+        StudySessionStart.AGENTS.forEach { add(StudySessionStart.Start(it, ServerAgent.WHERE_COMPUTER)) }
+        if (serverOffered) add(StudySessionStart.Start(StudySessionStart.CLAUDE, ServerAgent.WHERE_SERVER))
+    }
+
+    /** Whether the Thoughts server runs sessions (server_agents_v1). Off the main thread. */
+    private fun serverRunsSessions(app: android.content.Context): Boolean = runCatching {
+        AgentNoteServerCapabilities.shared.has(ServerAgent.CAPABILITY, AgentNotes.api(app)::capabilities)
+    }.getOrDefault(false)
+
+    /** A new session chosen on a chip is the next one New session offers too; one on the server needs the API key. */
+    private fun rememberStart(start: StudySessionStart.Start) {
+        StudySessionStart.setWhere(applicationContext, start.where)
+        if (!start.onServer) StudySessionStart.setAgent(applicationContext, start.agent)
+        if (start.onServer) offerServerKey()
     }
 
     /**
-     * The chip over the comment: "Answered by: …" ([agentNoteAnsweredByChipText]). It opens the choice of
-     * who answers when the server lets the user choose and was reached; otherwise it only says who.
+     * A glasses picture (or blank page) that starts a session: who gets it. A new Claude Code or Codex session on
+     * the computer, a new one on the server when the server runs
+     * sessions, or one of the sessions a reply waker can wake, which gets it as a page and starts nothing.
+     */
+    private fun showSessionPictureChoice(ready: AgentNoteScreenState.Ready) {
+        val app = applicationContext
+        lifecycleScope.launch {
+            val (sessions, serverOffered) = withContext(Dispatchers.IO) {
+                val listed = runCatching { SendToAgent.recipients(AgentNotes.api(app).wakers(), SendToAgent.lastSession(app)) }
+                    .onFailure { Log.w(AgentNotes.TAG, "agent sessions not listed: ${it.javaClass.simpleName}") }.getOrNull()
+                listed to serverRunsSessions(app)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            sessions?.let(AgentSessionKinds::remember)
+            val current = viewModel.sessionStart ?: StudySessionStart.startOf(ready.note.origin)
+            val starts = newSessionStarts(serverOffered || current.onServer)
+            val listed = sessions.orEmpty()
+            val entries = starts.map(::newSessionName) + listed.map { it.choiceText }
+            val chosen = viewModel.pageSession
+            val checked = if (chosen != null) listed.indexOfFirst { it.sessionId == chosen.sessionId }.let { if (it < 0) -1 else it + starts.size }
+                else starts.indexOf(current)
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this@AgentNoteActivity)
+                .setTitle(R.string.agent_note_answer_choice_title)
+                .setSingleChoiceItems(entries.toTypedArray<CharSequence>(), checked) { dialog, index ->
+                    dialog.dismiss()
+                    if (index < starts.size) {
+                        val start = starts[index]
+                        viewModel.pageSession = null
+                        viewModel.sessionStart = start
+                        // Kept with the picture, for when it opens again, and as the next session's choice.
+                        StudySessionStart.setWhere(app, start.where)
+                        if (!start.onServer) StudySessionStart.setAgent(app, start.agent)
+                        val note = ready.note.copy(origin = StudySessionStart.withStart(ready.note.origin, start))
+                        lifecycleScope.launch(Dispatchers.IO) { AgentNotes.store(app).updateNote(note) }
+                        if (start.onServer) offerServerKey()
+                    } else {
+                        val session = listed[index - starts.size]
+                        viewModel.pageSession = session
+                        SendToAgent.rememberLast(app, session.sessionId)
+                    }
+                    updateAnsweredByChip()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            if (sessions == null) {
+                AppSnackbar.make(binding.root, R.string.send_document_to_agent_offline, Snackbar.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** A session on the server needs the person's API key: without one, Settings › Server agent opens, as Start does. */
+    private fun offerServerKey() {
+        val app = applicationContext
+        lifecycleScope.launch {
+            if (com.gitlab.mudlej.MjPdfReader.ui.serveragent.ServerAgentRequests.configured(app) != false) return@launch
+            if (isFinishing || isDestroyed) return@launch
+            Toast.makeText(this@AgentNoteActivity, R.string.agent_notes_start_session_add_key, Toast.LENGTH_LONG).show()
+            startActivity(com.gitlab.mudlej.MjPdfReader.ui.serveragent.ServerAgentActivity.intent(this@AgentNoteActivity))
+        }
+    }
+
+    /** Hold Send: the New session choices, then this note, drawing and comment, starts that session. */
+    private fun sendToNewSession() {
+        hideKeyboard()
+        StudyModeControls.startStudySession(this, Preferences(PreferenceManager.getDefaultSharedPreferences(this))) { start ->
+            if (viewModel.send(newSession = start)) fillComment("")
+        }
+    }
+
+    /** "A new Codex session", "A new Antigravity session", "A new session on the server". */
+    private fun newSessionName(start: StudySessionStart.Start): String = (
+        if (start.onServer) getString(R.string.agent_note_page_new_server_session)
+        else getString(R.string.agent_note_page_new_session, StudySessionStart.agentName(this, start.agent))
+        ).replaceFirstChar { it.titlecase(java.util.Locale.ROOT) }
+
+    private fun showAnswerChoice() {
+        val ready = boundReady ?: return
+        if (ready.note.isSessionPicture && ready.note.isUnsentPhonePage) {
+            showSessionPictureChoice(ready)
+            return
+        }
+        if (ready.note.isPhonePage) {
+            showPageSessionChoice()
+            return
+        }
+        val answer = viewModel.answer.value ?: return
+        val choices = agentNoteAnswerChoices(answer, ::getString)
+        val shown = viewModel
+        val app = applicationContext
+        lifecycleScope.launch {
+            // After who can answer, a new Claude Code, Codex or Antigravity session.
+            val starts = newSessionStarts(withContext(Dispatchers.IO) { serverRunsSessions(app) } || shown.replyStart?.onServer == true)
+            if (isFinishing || isDestroyed) return@launch
+            val entries = choices.map { choice ->
+                if (choice.detail == null) choice.title else android.text.SpannableStringBuilder(choice.title).apply {
+                    append("\n")
+                    val start = length
+                    append(choice.detail)
+                    setSpan(android.text.style.RelativeSizeSpan(0.8f), start, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            } + starts.map(::newSessionName)
+            val checked = shown.replyStart?.let { choices.size + starts.indexOf(it) } ?: choices.indexOfFirst { it.checked }
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this@AgentNoteActivity)
+                .setTitle(R.string.agent_note_answer_choice_title)
+                .setSingleChoiceItems(entries.toTypedArray<CharSequence>(), checked) { dialog, index ->
+                    dialog.dismiss()
+                    if (index >= choices.size) {
+                        shown.replyStart = starts[index - choices.size].also(::rememberStart)
+                        updateAnsweredByChip()
+                        return@setSingleChoiceItems
+                    }
+                    val hadStart = shown.replyStart != null
+                    shown.replyStart = null
+                    val choice = choices[index]
+                    if (choice.checked) {
+                        if (hadStart) updateAnsweredByChip()
+                        return@setSingleChoiceItems
+                    }
+                    lifecycleScope.launch {
+                        val failure = shown.chooseAnswerer(ready.note.noteId, choice.agent) ?: return@launch
+                        if (isFinishing || isDestroyed) return@launch
+                        AppSnackbar.make(binding.root, agentNoteAnswerChangeFailure(failure), Snackbar.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    /**
+     * The chip over the comment: who answers, by name ("Agent Study", the session's title), with the symbol of its
+     * agent (Claude, Codex, Gemini) where the chat icon was ([agentNoteAnswererChip]). It opens the
+     * choice of who answers when the server lets the user choose and was reached; otherwise it only says who.
      */
     private fun updateAnsweredByChip() {
         val ready = boundReady
-        val text = if (ready == null || ready.readOnly || ready.note.isPhonePage) null
-            else agentNoteAnsweredByChipText(viewModel.answer.value) { id, args -> getString(id, *args) }
-        binding.agentNoteAnsweredByRow.visibility = if (text == null) View.GONE else View.VISIBLE
-        text ?: return
+        // A page that starts a session goes to that new session, or to the running session chosen on the chip.
+        if (ready != null && !ready.readOnly && ready.note.isSessionPicture && ready.note.isUnsentPhonePage) {
+            val session = viewModel.pageSession
+            if (session != null) {
+                showAnswerer(session.name, session.agentKind, canChoose = true)
+                return
+            }
+            val start = viewModel.sessionStart ?: StudySessionStart.startOf(ready.note.origin)
+            showAnswerer(newSessionName(start), AgentKind.of(start.agent) ?: AgentKind.CLAUDE, canChoose = true)
+            return
+        }
+        // A new session chosen on the chip of a page or a note: Send starts it with this note.
+        val replyStart = viewModel.replyStart
+        if (ready != null && !ready.readOnly && replyStart != null) {
+            showAnswerer(newSessionName(replyStart), AgentKind.of(replyStart.agent) ?: AgentKind.CLAUDE, canChoose = true)
+            return
+        }
+        // A page from the reader: who gets it, any agent or the session chosen (as Send to agent on a tab).
+        if (ready != null && !ready.readOnly && ready.note.isPhonePage) {
+            val session = viewModel.pageSession
+            if (session != null) showAnswerer(session.name, session.agentKind, canChoose = true)
+            else showAnswerer(
+                getString(R.string.agent_note_page_any_agent).replaceFirstChar { it.titlecase(java.util.Locale.ROOT) },
+                null,
+                canChoose = true,
+            )
+            return
+        }
+        if (ready == null || ready.readOnly || ready.note.isPhonePage) {
+            binding.agentNoteAnsweredByRow.visibility = View.GONE
+            return
+        }
+        var missed = false
+        val chip = agentNoteAnswererChip(
+            viewModel.answer.value,
+            ready.note.conversationTitle,
+            AgentKind.of(ready.note.conversationAgent),
+            { id -> AgentSessionKinds.of(id).also { if (it == null && id != null) missed = true } },
+        ) { id, args -> getString(id, *args) }
+        // A session nobody has placed yet (a topic owner's): ask the wakers which agent runs it.
+        if (missed) refreshSessionKinds()
+        if (chip == null) {
+            binding.agentNoteAnsweredByRow.visibility = View.GONE
+            return
+        }
         val canChoose = viewModel.canChangeAnswerer.value && viewModel.serverReachable.value && viewModel.answer.value != null
-        binding.agentNoteAnsweredBy.text = text
-        binding.agentNoteAnsweredBy.isCloseIconVisible = canChoose
+        showAnswerer(chip.name, chip.agent, canChoose)
+    }
+
+    /** The chat icon's tint from the layout, for a chip that names no agent. */
+    private val plainAnswererIconTint by lazy { binding.agentNoteAnsweredBy.chipIconTint }
+
+    /** The chip shows [name] with [agent]'s symbol (in its own colours), or the chat icon when no agent is known. */
+    private fun showAnswerer(name: String, agent: AgentKind?, canChoose: Boolean) {
+        val chip = binding.agentNoteAnsweredBy
+        val plainTint = plainAnswererIconTint
+        binding.agentNoteAnsweredByRow.visibility = View.VISIBLE
+        chip.text = name
+        chip.setChipIconResource(agent?.icon ?: R.drawable.ic_agent_conversation)
+        chip.chipIconTint = if (agent != null) null else plainTint
+        chip.isCloseIconVisible = canChoose
         binding.agentNoteAnsweredByRow.isEnabled = canChoose
+        val said = getString(
+            R.string.agent_note_answered_by,
+            agent?.let { getString(R.string.agent_note_answerer_with_agent, name, it.displayName) } ?: name,
+        )
         binding.agentNoteAnsweredByRow.contentDescription =
-            if (canChoose) getString(R.string.agent_note_answered_by_chip_description, text) else text
+            if (canChoose) getString(R.string.agent_note_answered_by_chip_description, said) else said
+    }
+
+    /** Asks the reply wakers which agent runs each session, at most every few minutes, then shows the chip again. */
+    private fun refreshSessionKinds() {
+        if (!AgentSessionKinds.claimRefresh()) return
+        val app = applicationContext
+        lifecycleScope.launch {
+            var sessions: List<SendToAgent.Recipient>? = null
+            try {
+                sessions = withContext(Dispatchers.IO) {
+                    runCatching { SendToAgent.recipients(AgentNotes.api(app).wakers()) }
+                        .onFailure { Log.w(AgentNotes.TAG, "agent kinds not listed: ${it.javaClass.simpleName}") }.getOrNull()
+                }
+            } finally {
+                AgentSessionKinds.refreshed(sessions)
+            }
+            if (sessions != null && !isFinishing && !isDestroyed) updateAnsweredByChip()
+        }
     }
 
     /**
@@ -1128,7 +2020,7 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
     }
 
     private fun updateUndoRedo() {
-        val document = boundReady?.document
+        val document = canvasDocument
         binding.agentNoteUndo.isEnabled = document?.canUndo == true
         binding.agentNoteUndo.alpha = if (document?.canUndo == true) 1f else 0.38f
         binding.agentNoteRedo.isEnabled = document?.canRedo == true
@@ -1214,6 +2106,7 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
         if (task != null) {
             hideKeyboard()
             try {
+                ReaderNoteHistory.lastReaderTaskId?.let(AgentNotesListActivity::closeOverDocument)
                 task.moveToFront()
                 return
             } catch (error: RuntimeException) {
@@ -1237,6 +2130,7 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             hideKeyboard()
             ReaderNoteHistory.request(shown.readerTaskId, back)
             try {
+                AgentNotesListActivity.closeOverDocument(shown.readerTaskId)
                 task.moveToFront()
                 return
             } catch (error: RuntimeException) {
@@ -1260,17 +2154,7 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        // A note that just arrived waits here instead of replacing the one being read.
-        if (waiting.isNotEmpty()) {
-            val label = if (waiting.size == 1) getString(R.string.agent_note_new) else getString(R.string.agent_notes_new, waiting.size)
-            menu.add(Menu.NONE, MENU_NEW_NOTE, Menu.NONE, label).apply {
-                setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                actionView = layoutInflater.inflate(R.layout.view_agent_note_new, binding.agentNoteToolbar, false).also { button ->
-                    (button as TextView).text = label
-                    button.setOnClickListener { openWaitingNote() }
-                }
-            }
-        }
+        // A note that just arrived waits behind the dot on Agent notes instead of replacing the one being read.
         // Back and Forward always, where the reader has them: they lead on in the history of the reader
         // tab whose arrow showed this note; without one, Back goes back to the document read last.
         // Each is dimmed when it has nowhere to go.
@@ -1287,13 +2171,7 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
                 icon?.mutate()?.alpha = if (enabled) 255 else (255 * DIMMED_ALPHA).toInt()
             }
         }
-        // The conversation that sent the note: study conversations are found here, not under a Project.
-        if (boundReady?.note?.hasConversation == true) {
-            menu.add(Menu.NONE, MENU_OPEN_CONVERSATION, Menu.NONE, R.string.proposal_open_conversation)
-                .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        }
-        // All notes, always in the menu: the bar keeps its shape.
-        menu.add(Menu.NONE, MENU_ALL_NOTES, Menu.NONE, R.string.agent_notes).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        // No ⋮ menu: All notes is the button next to Home, and Open in Claude went.
         return true
     }
 
@@ -1310,14 +2188,6 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
             stepReaderHistory(back = false)
             true
         }
-        MENU_ALL_NOTES -> {
-            startActivity(AgentNotesListActivity.intent(this))
-            true
-        }
-        MENU_OPEN_CONVERSATION -> {
-            boundReady?.note?.let { AgentConversationLinks.openOrExplain(this, it) }
-            true
-        }
         else -> super.onOptionsItemSelected(item)
     }
 
@@ -1328,6 +2198,43 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
         field.setText(text)
         field.setSelection(field.length())
         fillingComment = false
+    }
+
+    /**
+     * The message box as in Claude's app: folded, + · comment (one line) · Send on one row; open while the comment
+     * is being written, the comment across the whole width (two lines, growing to five) with + and Send under it.
+     * Only constraints change, so the field keeps its focus and the keyboard.
+     */
+    private fun foldComposer(open: Boolean) {
+        if (composerOpen == open) return
+        composerOpen = open
+        val field = binding.agentNoteCommentField
+        val parent = ConstraintSet.PARENT_ID
+        ConstraintSet().apply {
+            clone(binding.agentNoteComposer)
+            if (open) {
+                connect(field.id, ConstraintSet.START, parent, ConstraintSet.START)
+                connect(field.id, ConstraintSet.END, parent, ConstraintSet.END)
+            } else {
+                connect(field.id, ConstraintSet.START, binding.agentNoteAdd.id, ConstraintSet.END)
+                connect(field.id, ConstraintSet.END, binding.agentNoteSend.id, ConstraintSet.START)
+            }
+            for (button in listOf(binding.agentNoteAdd, binding.agentNoteSend)) {
+                clear(button.id, ConstraintSet.TOP)
+                clear(button.id, ConstraintSet.BOTTOM)
+                if (open) {
+                    connect(button.id, ConstraintSet.TOP, field.id, ConstraintSet.BOTTOM)
+                } else {
+                    connect(button.id, ConstraintSet.TOP, field.id, ConstraintSet.TOP)
+                    connect(button.id, ConstraintSet.BOTTOM, field.id, ConstraintSet.BOTTOM)
+                }
+            }
+        }.applyTo(binding.agentNoteComposer)
+        field.minLines = if (open) 2 else 1
+        field.maxLines = if (open) 5 else 1
+        field.gravity = (if (open) Gravity.TOP else Gravity.CENTER_VERTICAL) or Gravity.START
+        // Folded with a long comment: its start shows, as a one-line box would.
+        if (!open) field.scrollTo(0, 0)
     }
 
     private fun hideKeyboard() {
@@ -1359,13 +2266,10 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
         const val EXTRA_REPLY_ID = "agent_note_reply_id"
         private const val EXTRA_START_TOOL = "agent_note_start_tool"
         private const val EXTRA_START_MESSAGE = "agent_note_start_message"
-        private const val MENU_OPEN_CONVERSATION = 1
-        private const val MENU_ALL_NOTES = 2
         /** Back, Forward, ‹ and › where they cannot go, as the reader dims its arrows. */
         private const val DIMMED_ALPHA = 0.38f
         /** The sent picture is decoded at most about this long on its longer side. */
         private const val SENT_PICTURE_MAX_PX = 1600
-        private const val MENU_NEW_NOTE = 4
         private const val MENU_HISTORY_BACK = 5
         private const val MENU_HISTORY_FORWARD = 6
         // Every note opens in the one notes window (launchMode singleTask); the data tells notes and replies apart.
@@ -1391,7 +2295,60 @@ class AgentNoteActivity : AppCompatActivity(), AnnotationCanvasView.Listener, Do
                 .putExtra(EXTRA_NOTE_ID, noteId)
                 .putExtra(EXTRA_REPLY_ID, replyId)
 
+        private const val STATE_PHONE_PHOTO = "phone_photo_file"
+        private const val ADD_GLASSES = 1
+        private const val ADD_PHONE_CAMERA = 2
+        private const val ADD_GALLERY = 3
+        private const val SEND_NEW_SESSION = 4
+        /** A picture's square over the comment, in dp. */
+        private const val THUMB_DP = 56
+
         private fun tabUri(noteId: String): Uri =
             Uri.Builder().scheme(AGENT_NOTE_TAB_SCHEME).authority("note").appendPath(noteId).build()
+    }
+}
+
+/** A page sent with the glasses' picture says where the picture is (it is drawn under the page). */
+private const val PAGE_PICTURE_LINE = "Under the page: a picture from my glasses."
+/** The same for a photo the phone's camera took (PictureSource.PHONE). */
+private const val PAGE_PHONE_PICTURE_LINE = "Under the page: a photo from my phone."
+/** The same for a picture from the phone's gallery (PictureSource.GALLERY). */
+private const val PAGE_GALLERY_PICTURE_LINE = "Under the page: a picture from my phone's gallery."
+
+/**
+ * Which agent runs each session, by its id, from the reply wakers' sessions (`GET /v1/agent-notes/wakers`, their
+ * `kind`): the symbol on the note screen's chip for a session the note itself does not place. Kept for the app's
+ * life and asked again at most every five minutes.
+ */
+private object AgentSessionKinds {
+    private const val FRESH_MILLIS = 5 * 60_000L
+
+    @Volatile private var kinds: Map<String, String> = emptyMap()
+    private var askedAt = 0L
+    private var asking = false
+
+    /** The agent of [sessionId]; a listed session without a kind is a Claude Code one (wakers before kinds). */
+    fun of(sessionId: String?): AgentKind? = sessionId?.let { kinds[it] }?.let { AgentKind.of(it) ?: AgentKind.CLAUDE }
+
+    @Synchronized
+    fun remember(sessions: List<SendToAgent.Recipient>) {
+        kinds = sessions.associate { it.sessionId to it.kind }
+        askedAt = android.os.SystemClock.elapsedRealtime()
+    }
+
+    /** True when the caller should ask now: never asked, or not within five minutes, and nobody is asking. */
+    @Synchronized
+    fun claimRefresh(): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (asking || (askedAt != 0L && now - askedAt < FRESH_MILLIS)) return false
+        asking = true
+        return true
+    }
+
+    /** The answer of a claimed ask; null when it failed (asked again after five minutes). */
+    @Synchronized
+    fun refreshed(sessions: List<SendToAgent.Recipient>?) {
+        asking = false
+        if (sessions != null) remember(sessions) else askedAt = android.os.SystemClock.elapsedRealtime()
     }
 }

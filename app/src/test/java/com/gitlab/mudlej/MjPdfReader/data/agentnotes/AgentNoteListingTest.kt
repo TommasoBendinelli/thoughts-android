@@ -91,11 +91,65 @@ class AgentNoteListingTest {
         val cached = listOf(note("a", 1), note("b", 2), note("c", 3))
         val replies = mapOf("c" to listOf(local("r", "c", sent = false)))
         val server = listOf(note("a", 1))
-        assertEquals(listOf("c", "b", "a"), mergeAgentNotes(cached, server, replies, AgentNoteFilter()).map { it.note.noteId })
+        // Newer than the newest listed note yet not listed: deleted, also when the list is not complete.
+        assertEquals(listOf("c", "a"), mergeAgentNotes(cached, server, replies, AgentNoteFilter()).map { it.note.noteId })
         // c keeps its unsent reply.
         assertEquals(listOf("c", "a"), mergeAgentNotes(cached, server, replies, AgentNoteFilter(), serverComplete = true).map { it.note.noteId })
         assertEquals(emptyList<String>(),
             mergeAgentNotes(listOf(note("a", 1)), listOf(note("a", 1).copy(deleted = true)), emptyMap(), AgentNoteFilter()).map { it.note.noteId })
+    }
+
+    /** The server lists its newest notes only: a cached note within them that it does not list was deleted (4 Dec 2026). */
+    @Test fun notesDeletedWithinTheListedNotesDisappearToo() {
+        val cached = listOf(note("a", 1), note("b", 2), note("c", 3), note("d", 4), note("e", 5))
+        val server = listOf(note("e", 5), note("d", 4), note("b", 2))   // a full page: older notes are not listed
+        assertEquals(listOf("c"), agentNotesDeletedElsewhere(cached, server, emptyMap(), AgentNoteFilter(), serverComplete = false))
+        assertEquals(listOf("e", "d", "b", "a"),
+            mergeAgentNotes(cached, server, emptyMap(), AgentNoteFilter()).map { it.note.noteId })
+        // A reply still to be sent keeps it; a page not yet on the server (sequence 0) stays.
+        val replies = mapOf("c" to listOf(local("r", "c", sent = false)))
+        assertEquals(emptyList<String>(), agentNotesDeletedElsewhere(cached, server, replies, AgentNoteFilter(), false))
+        assertEquals(emptyList<String>(),
+            agentNotesDeletedElsewhere(listOf(note("p", 0)), server, emptyMap(), AgentNoteFilter(), serverComplete = true))
+        // Complete: every cached note it does not list.
+        assertEquals(listOf("a", "c"), agentNotesDeletedElsewhere(cached, server, emptyMap(), AgentNoteFilter(), true))
+        // An empty answer deletes nothing unless complete.
+        assertEquals(emptyList<String>(), agentNotesDeletedElsewhere(cached, emptyList(), emptyMap(), AgentNoteFilter(), false))
+    }
+
+    /** What an agent's note answers (6 Dec 2026): the newest reply or page of the user's to its conversation before it. */
+    @Test fun aNoteAnswersTheNewestReplyOrPageOfItsConversationBeforeIt() {
+        fun agentNote(id: String, at: String, conversation: String?, replies: List<AgentNoteReply> = emptyList(), origin: JsonObject? = null) =
+            AgentNote(noteId = id, sequence = 1, createdAt = at, title = id, replies = replies,
+                origin = origin ?: JsonObject().apply { conversation?.let { addProperty("conversation_id", it) } })
+        fun reply(id: String, noteId: String, at: String) = AgentNoteReply(replyId = id, noteId = noteId, createdAt = at)
+        val first = agentNote("n1", "2026-12-06T14:00:00Z", "c1", listOf(reply("r1", "n1", "2026-12-06T14:02:00.5Z")))
+        val answer = agentNote("n2", "2026-12-06T14:03:00Z", "c1")
+        val later = agentNote("n3", "2026-12-06T14:10:00Z", "c1", listOf(reply("r9", "n3", "2026-12-06T14:20:00Z")))
+        val other = agentNote("x1", "2026-12-06T14:01:00Z", "c2", listOf(reply("r2", "x1", "2026-12-06T14:02:30Z")))
+        val notes = listOf(first, answer, later, other)
+        assertEquals(AgentNoteAnswered.Reply("n1", "r1"), agentNoteAnswered(answer, notes, emptyMap()))
+        // A reply sent after the note, or to another conversation, is not what it answers.
+        assertEquals(null, agentNoteAnswered(first, notes, emptyMap()))
+        assertEquals(null, agentNoteAnswered(agentNote("n0", "2026-12-06T14:03:00Z", null), notes, emptyMap()))
+        // A reply only this phone knows of yet (sent, the server's record not listed back).
+        val local = mapOf("n3" to listOf(local("r3", "n3", sent = true).copy(createdAtMillis = java.time.Instant.parse("2026-12-06T14:11:00Z").toEpochMilli())))
+        val next = agentNote("n4", "2026-12-06T14:12:00Z", "c1")
+        assertEquals(AgentNoteAnswered.Reply("n3", "r3"), agentNoteAnswered(next, notes + next, local))
+        // A page sent to the session, and a picture that started one (the waker's note names it).
+        val page = agentNote("p1", "2026-12-06T14:05:00Z", null, origin = JsonObject().apply {
+            addProperty("kind", AgentNote.PHONE_PAGE); addProperty("conversation_id", "c1") })
+        val afterPage = agentNote("n5", "2026-12-06T14:06:00Z", "c1")
+        assertEquals(AgentNoteAnswered.Page("p1"), agentNoteAnswered(afterPage, notes + page + afterPage, emptyMap()))
+        val picture = agentNote("p2", "2026-12-06T15:00:00Z", null, origin = JsonObject().apply {
+            addProperty("kind", AgentNote.PHONE_PAGE); addProperty("start_session", true); addProperty("copy_for_agent", true)
+            addProperty("session_picture", true) })
+        val started = agentNote("s1", "2026-12-06T15:00:05Z", "c9", origin = JsonObject().apply {
+            addProperty("kind", "session_started"); addProperty("item_id", "p2"); addProperty("conversation_id", "c9") })
+        val firstAnswer = agentNote("n6", "2026-12-06T15:01:00Z", "c9")
+        assertEquals(AgentNoteAnswered.Page("p2"), agentNoteAnswered(firstAnswer, listOf(picture, started, firstAnswer), emptyMap()))
+        // The user's own page answers nothing.
+        assertEquals(null, agentNoteAnswered(page, notes + page, emptyMap()))
     }
 
     /** Pages of Copy for agent's text (the Mac's Send to Agent, Ask Agent) are for the agent: never listed or stepped onto. */
@@ -137,5 +191,16 @@ class AgentNoteListingTest {
         assertEquals(4, agentNoteSampleSize(8192, 8192, 4_200_000))
         assertEquals(8, agentNoteSampleSize(8192, 8192, 4_000_000))
         assertEquals(1, agentNoteSampleSize(1, 1, 1))
+    }
+
+    @Test
+    fun anOpenListLoadsAgainOnlyForANoteThatArrivedAndIsNotListed() {
+        val listed = setOf("note-a", "note-b")
+        // The started-session note arrives while the list is open: load again.
+        assertTrue(agentNoteListMissesArrival(setOf("note-a"), setOf("note-a", "note-new"), listed))
+        // A dot on a note the list already shows (or a dot that went): nothing to load.
+        assertFalse(agentNoteListMissesArrival(setOf("note-a"), setOf("note-a", "note-b"), listed))
+        assertFalse(agentNoteListMissesArrival(setOf("note-a", "note-b"), setOf("note-b"), listed))
+        assertFalse(agentNoteListMissesArrival(setOf("note-a"), setOf("note-a"), listed))
     }
 }

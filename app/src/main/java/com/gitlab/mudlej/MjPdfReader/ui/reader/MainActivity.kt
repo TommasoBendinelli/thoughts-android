@@ -130,6 +130,9 @@ import kotlinx.coroutines.withContext
 /** How long Undo stays offered after a tap on a proposal's ✓ accepted it. */
 private const val MARKER_ACCEPT_UNDO_MS = 8_000
 
+/** A selection opened in Agent Notes is marked on its page in a highlighter's amber (RGB). */
+private const val SELECTION_ON_PAGE_COLOUR = 0xFFC107
+
 /** The Visible markup option "Reading overlays" (reading-overlays.md §4), on by default. */
 internal const val READING_OVERLAYS_MARKUP = "reading_overlays"
 
@@ -294,6 +297,18 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                 com.gitlab.mudlej.MjPdfReader.ui.agentnotes.openStudyPageInAgentNotes(this, page)
             }
         }
+        // On a selection, in Question…'s place (8 Dec 2026): the selection's page, the selection marked on it.
+        inlineAnnotationActionController.openSelectionInAgentNotes = { request ->
+            val regions = reviewSelectionRegions(request) { binding.pdfView.getPagePointSize(it) }
+            val first = regions.minWithOrNull(compareBy({ it.page }, { it.rect.top }))
+            studyPageAt(first?.let { it.page - 1 } ?: request.pageIndex)?.let { page ->
+                val passages = regions.filter { it.page == first?.page }.map {
+                    com.gitlab.mudlej.MjPdfReader.ui.agentnotes.StudyPages.Passage(it.rect.left.toDouble(), it.rect.top.toDouble(),
+                        it.rect.right.toDouble(), it.rect.bottom.toDouble(), SELECTION_ON_PAGE_COLOUR)
+                }
+                com.gitlab.mudlej.MjPdfReader.ui.agentnotes.openStudyPageInAgentNotes(this, page, passages = passages)
+            }
+        }
         inlineAnnotationActionController.reviewFeedback = object : com.gitlab.mudlej.MjPdfReader.ui.reader.annotation.ReviewFeedbackActions {
             // Through the field: tests may swap the controller.
             override fun qualifies(request: com.github.barteksc.pdfviewer.PDFView.HighlightRequest) =
@@ -307,7 +322,8 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
                 reviewSessionController.feedbackActions.savePassage(request)
             override fun cancelPassageChange() = reviewSessionController.feedbackActions.cancelPassageChange()
         }
-        documentFeedbackController = DocumentFeedbackController(this, binding, { pdf }, { ReviewStore(this).originIdentity() }) {
+        documentFeedbackController = DocumentFeedbackController(this, binding, { pdf }, { ReviewStore(this).originIdentity() },
+            studyPage = ::studyPageAt) {
             // An earlier version opened from History: the document it belongs to and its own version.
             val id = intent.getStringExtra(DocumentHistoryController.EXTRA_HISTORY_DOCUMENT_ID)
             val sha = intent.getStringExtra(DocumentHistoryController.EXTRA_HISTORY_VERSION_SHA)
@@ -2599,6 +2615,12 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         }
 
         reader.toolbarActionController.update(actionBarMenu)
+        // A newer version of the PDF is ready: Reload new version, with its blue dot (as on the Mac).
+        actionBarMenu.findItem(R.id.newerVersionOption)?.let { item ->
+            item.isVisible = reader.newerVersionReady
+            // Its own colours: the chrome tint (tintIconsForChrome) would paint the blue dot too.
+            item.icon?.setTintList(null)
+        }
         if (::reviewSessionController.isInitialized) {
             if (reviewSessionController.isActive) {
                 // Keep room for the review labels beside the permanent navigation arrows.
@@ -2711,8 +2733,9 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         super.onResume()
         // An arrow pressed on the note while this tab stayed visible (split screen): no onStart came.
         if (ReaderNoteHistory.hasRequest(taskId)) returnFromAgentNote()
-        // The document read last: Back on a note leads here when no history step does.
-        ReaderNoteHistory.readerShown(taskId)
+        // The document read last: Back on a note leads here when no history step does. A viewer with no document
+        // ("Pick File") is none to go back to (Back on a note led there and was stuck).
+        if (pdf.uri != null) ReaderNoteHistory.readerShown(taskId) else ReaderNoteHistory.readerClosed(taskId)
         // Intents come before onResume: a link from the note just left was recorded by now.
         if (::reader.isInitialized) readerHistory.settle()
         if (::studyPageBar.isInitialized) studyPageBar.refresh()
@@ -2749,6 +2772,8 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
         if (::openDocumentTabsController.isInitialized) {
             openDocumentTabsController.rememberPlace()
         }
+        // Its document closed while on screen: Back on a note no longer leads to this empty viewer.
+        if (pdf.uri == null) ReaderNoteHistory.readerClosed(taskId)
         if (BuildConfig.DEBUG) {
             stallWatchdog.stop()
         }
@@ -3038,6 +3063,7 @@ class MainActivity : AppCompatActivity(), ReaderUi, DocumentTabsHost {
             R.id.toolbarPrimaryActionOption,
             R.id.toolbarSecondaryActionOption -> if (!reader.toolbarActionController.handle(item)) return super.onOptionsItemSelected(item)
             R.id.readerActionsOption -> reader.readerMenu.show()
+            R.id.newerVersionOption -> reader.showNewestVersion()
             else -> return super.onOptionsItemSelected(item)
         }
         return true

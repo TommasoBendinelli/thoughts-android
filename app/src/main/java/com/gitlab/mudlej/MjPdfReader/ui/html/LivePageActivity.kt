@@ -2,6 +2,8 @@
 
 package com.gitlab.mudlej.MjPdfReader.ui.html
 
+import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -22,9 +24,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.AppCompatImageButton
+import androidx.appcompat.widget.Toolbar
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -42,6 +45,18 @@ import com.gitlab.mudlej.MjPdfReader.data.html.LivePageFeedbackRequest
 import com.gitlab.mudlej.MjPdfReader.data.html.LivePageFeedbackTarget
 import com.gitlab.mudlej.MjPdfReader.data.html.LivePageStub
 import com.gitlab.mudlej.MjPdfReader.data.html.TextFragment
+import com.gitlab.mudlej.MjPdfReader.databinding.ActivityHtmlPageBinding
+import com.gitlab.mudlej.MjPdfReader.ui.home.HomeActivity
+import com.gitlab.mudlej.MjPdfReader.ui.reader.CurrentDocumentSnapshot
+import com.gitlab.mudlej.MjPdfReader.ui.reader.DocumentTabsHost
+import com.gitlab.mudlej.MjPdfReader.ui.reader.OpenDocumentTabsController
+import com.gitlab.mudlej.MjPdfReader.ui.reader.actions.ReaderAction
+import com.gitlab.mudlej.MjPdfReader.ui.reader.actions.ReaderMenuContent
+import com.gitlab.mudlej.MjPdfReader.ui.reader.actions.ReaderMenuSection
+import com.gitlab.mudlej.MjPdfReader.ui.reader.actions.showReaderActionsDialog
+import com.gitlab.mudlej.MjPdfReader.ui.reader.isLivePageTab
+import com.gitlab.mudlej.MjPdfReader.ui.reader.livePageTabUri
+import com.gitlab.mudlej.MjPdfReader.ui.reader.livePageTitle
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -69,7 +84,14 @@ import kotlinx.coroutines.withContext
  *   is never marked on the page (the page's scripts could read any mark).
  * - **Unreachable.** "This live page is at <address>, which this device cannot reach." with Retry
  *   (for localhost: the phone itself).
- * - **Bar.** "Live · <address>" with Reload (no Take Snapshot on the phone) and Close.
+ * - **Bar.** "Live · <address>" with Reload (no Take Snapshot on the phone), shaped as the reader's
+ *   (live websites as tabs, as the Library's HTML pages): Home, and the reader's menu
+ *   grid with Open in browser, Reload and Close.
+ * - **A tab.** Each page is a task of its own (data `thoughts-live-page:<address>`, NEW_DOCUMENT), so
+ *   it is one of the open-document tabs next to the PDFs, with the web page icon, titled by the page's
+ *   own title (its task's label: the tabs of Thoughts' process read it from the task, never from this
+ *   process); opening the same address again shows its tab. Its tabs are read from the tasks alone
+ *   ([OpenDocumentTabsController] without library titles): this process reads none of Thoughts' stores.
  * - Cleartext `http` is loaded only from local and private hosts; another http address says so
  *   instead of loading ([LivePageAddress.loadsOnThisPhone]).
  * - **A web link of a note** ([linkIntent]) opens here too, in Thoughts rather than the browser: the tap
@@ -77,13 +99,19 @@ import kotlinx.coroutines.withContext
  *   in browser, and a text fragment (`#:~:text=…`) is found and scrolled to once the page has loaded
  *   ([TextFragment]).
  */
-class LivePageActivity : AppCompatActivity(), LivePageView.Events {
+class LivePageActivity : AppCompatActivity(), LivePageView.Events, DocumentTabsHost {
     private lateinit var address: LivePageAddress
     private lateinit var frame: FrameLayout
     private lateinit var messagePanel: LinearLayout
     private lateinit var messageText: TextView
     private lateinit var messageButton: MaterialButton
-    private lateinit var reloadButton: MaterialButton
+    /** Reload can load the page (not while the page cannot be loaded at all). */
+    private var reloadEnabled = true
+    /** The open-document tabs, when this page was opened as a tab of its own. */
+    private var tabs: OpenDocumentTabsController? = null
+    /** The tab's name: the page's own title, else the one it was opened with, else its host. */
+    internal var tabTitle: String = ""
+        private set
     private var page: LivePageView? = null
     private var consentDialog: AlertDialog? = null
     private var counted = false
@@ -127,9 +155,11 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
         textFragment = TextFragment.of(address.url)
         counted = true
         openPages++
-        val pageTitle = intent.getStringExtra(EXTRA_TITLE)?.trim()?.takeIf { it.isNotEmpty() } ?: address.url
+        val givenTitle = intent.getStringExtra(EXTRA_TITLE)?.trim()?.takeIf { it.isNotEmpty() }
+        val pageTitle = givenTitle ?: address.url
         title = pageTitle
         setContentView(buildLayout())
+        showTabTitle(givenTitle ?: address.host)
         onBackPressedDispatcher.addCallback(this) {
             val view = page
             if (view != null && pageShown && view.canGoBack()) view.goBack() else finish()
@@ -153,6 +183,72 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
             .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
             .setOnCancelListener { finish() }
             .show()
+    }
+
+    /**
+     * The same address opened again (its tab, NEW_DOCUMENT): the feedback target of the document that
+     * opened it now, and the passage a link names, on the page shown.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (!::address.isInitialized) return
+        setIntent(intent)
+        LivePageFeedbackTarget.fromExtras { intent.getStringExtra(it) }?.let { target ->
+            feedback = target
+            noPictures = intent.getBooleanExtra(EXTRA_NO_PICTURES, false)
+            page?.selectionActions = selectionActions
+        }
+        val fragment = LivePageAddress.parse(intent.getStringExtra(EXTRA_ADDRESS))?.let { TextFragment.of(it.url) } ?: return
+        if (pageShown && page != null) findPassage(fragment, FIND_ATTEMPTS) else textFragment = fragment
+    }
+
+    /** The tab's name, as Thoughts' tabs read it: this task's label. */
+    private fun showTabTitle(name: String) {
+        if (name == tabTitle) return
+        tabTitle = name
+        @Suppress("DEPRECATION")
+        setTaskDescription(ActivityManager.TaskDescription(name))
+        tabs?.refresh(isFullscreen = false)
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        if (!::address.isInitialized) return false
+        menu.add(0, ITEM_RELOAD, 0, R.string.live_page_reload).setIcon(R.drawable.ic_refresh).apply {
+            setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            isEnabled = reloadEnabled
+        }
+        // One menu button, as the reader's: every action of the page is in its grid.
+        menu.add(0, ITEM_ACTIONS, 1, R.string.actions).setIcon(R.drawable.ic_burger_menu)
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        when (item.itemId) {
+            ITEM_RELOAD -> reload()
+            ITEM_ACTIONS -> showActions()
+            // The Library, in Thoughts' own process.
+            android.R.id.home -> startActivity(Intent(this, HomeActivity::class.java))
+            else -> return super.onOptionsItemSelected(item)
+        }
+        return true
+    }
+
+    /** The reader's menu grid with what applies to a live page: nothing of a PDF, nothing of Thoughts' stores. */
+    @VisibleForTesting
+    internal fun showActions() {
+        showReaderActionsDialog(this, ReaderMenuContent(listOf(ReaderMenuSection(listOf(
+            ReaderAction(R.string.html_attachment_open_in_browser, R.drawable.ic_open_in_new) {
+                openExternal(Uri.parse(page?.url ?: address.url))
+            },
+            ReaderAction(R.string.live_page_reload, R.drawable.ic_refresh, enabled = reloadEnabled) { reload() },
+            ReaderAction(R.string.close, R.drawable.ic_close) { finish() },
+        )))))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        tabs?.refresh(isFullscreen = false)
     }
 
     private val canLoad: Boolean
@@ -217,6 +313,10 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
         AppSnackbar.make(frame, R.string.live_page_no_downloads, Snackbar.LENGTH_LONG).show()
     }
 
+    override fun onTitle(title: String?) {
+        livePageTitle(title, page?.url)?.let(::showTabTitle)
+    }
+
     override fun onPageLoaded(url: String) {
         if (messagePanel.visibility != View.VISIBLE) pageShown = true
         val fragment = textFragment ?: return
@@ -241,7 +341,7 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
             val context = this@LivePageActivity
             menu.addSelectionAction(context, ITEM_FEEDBACK, 0, R.string.review_feedback_title, R.drawable.ic_feedback_thumbs,
                 ownColours = true)
-            menu.addSelectionAction(context, ITEM_QUESTION, 2, R.string.review_feedback_question, R.drawable.ic_feedback_question)
+            // No Question… (, as on the Mac): agent notes ask the agent now.
             menu.addSelectionAction(context, ITEM_COMMENT, 3, R.string.review_feedback_comment, R.drawable.ic_feedback_comment)
             menu.addSelectionAction(context, ITEM_COPY, 4, R.string.copy, R.drawable.ic_copy)
         }
@@ -249,7 +349,6 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
         override fun onItem(mode: ActionMode, item: MenuItem): Boolean {
             val action = when (item.itemId) {
                 ITEM_FEEDBACK -> LivePageFeedbackAction.FEEDBACK
-                ITEM_QUESTION -> LivePageFeedbackAction.QUESTION
                 ITEM_COMMENT -> LivePageFeedbackAction.COMMENT
                 ITEM_COPY -> null
                 else -> return false
@@ -327,19 +426,27 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
         messageButton.visibility = if (action != null && onAction != null) View.VISIBLE else View.GONE
         messageButton.setOnClickListener { onAction?.invoke() }
         messagePanel.visibility = View.VISIBLE
-        reloadButton.isEnabled = canLoad
+        setReloadEnabled(canLoad)
     }
 
     private fun hideMessage() {
         messagePanel.visibility = View.GONE
-        reloadButton.isEnabled = true
+        setReloadEnabled(true)
+    }
+
+    private fun setReloadEnabled(enabled: Boolean) {
+        if (reloadEnabled == enabled) return
+        reloadEnabled = enabled
+        invalidateOptionsMenu()
     }
 
     private fun buildLayout(): View {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // The Library HTML page's window: the bar, the open-document tabs under it, then the page.
+        val binding = ActivityHtmlPageBinding.inflate(layoutInflater)
+        val root = binding.root
         val surface = MaterialColors.getColor(this, com.google.android.material.R.attr.colorSurface, 0)
         val onSurface = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface, 0)
         root.setBackgroundColor(surface)
@@ -348,19 +455,12 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, dp(4), 0)
-        }
-        val close = AppCompatImageButton(this).apply {
-            setImageResource(R.drawable.ic_close)
-            contentDescription = getString(R.string.close)
-            background = null
-            setColorFilter(onSurface)
-            setOnClickListener { finish() }
-        }
-        bar.addView(close, LinearLayout.LayoutParams(dp(40), dp(40)))
+        setSupportActionBar(binding.htmlPageToolbar)
+        supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        supportActionBar?.setHomeAsUpIndicator(R.drawable.ic_home)
+        supportActionBar?.setHomeActionContentDescription(R.string.home_tab_library)
+        // The page's name is its tab's; the bar says where the page is.
+        supportActionBar?.setDisplayShowTitleEnabled(false)
         val label = TextView(this).apply {
             text = if (fromLink) TextFragment.withoutDirective(address.url) else getString(R.string.live_page_bar, address.url)
             setTextColor(onSurface)
@@ -368,27 +468,15 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.MIDDLE
         }
-        bar.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        reloadButton = MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-            setText(R.string.live_page_reload)
-            minHeight = 0
-            minimumHeight = 0
-            setOnClickListener { reload() }
-        }
-        bar.addView(reloadButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
-        if (fromLink) {
-            val browser = AppCompatImageButton(this).apply {
-                setImageResource(R.drawable.ic_open_in_new)
-                contentDescription = getString(R.string.html_attachment_open_in_browser)
-                background = null
-                setColorFilter(onSurface)
-                setOnClickListener { openExternal(Uri.parse(page?.url ?: address.url)) }
+        binding.htmlPageToolbar.addView(label, Toolbar.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL))
+        if (isLivePageTab(intent.data?.toString())) {
+            tabs = OpenDocumentTabsController(this, this, binding.htmlPageTabs, libraryTitles = false) {
+                CurrentDocumentSnapshot(uri = intent.data?.toString(), title = tabTitle.takeIf(String::isNotBlank))
             }
-            bar.addView(browser, LinearLayout.LayoutParams(dp(40), dp(40)))
         }
-        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        frame = FrameLayout(this)
+        frame = binding.htmlPageContent
         messagePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -408,11 +496,12 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
             topMargin = dp(20)
         })
         frame.addView(messagePanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         return root
     }
 
     override fun onDestroy() {
+        tabs?.release()
+        tabs = null
         consentDialog?.dismiss()
         consentDialog = null
         page?.let { view ->
@@ -441,7 +530,8 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
         private const val ITEM_FEEDBACK = 401
         private const val ITEM_COMMENT = 403
         private const val ITEM_COPY = 404
-        private const val ITEM_QUESTION = 405
+        private const val ITEM_RELOAD = 406
+        private const val ITEM_ACTIONS = 407
         /** Live pages open in this process (their store is emptied when the last one closes). */
         private var openPages = 0
 
@@ -452,7 +542,7 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
          */
         fun intent(context: Context, stub: LivePageStub, path: String?, feedback: LivePageFeedbackTarget? = null,
                    noPictures: Boolean = false): Intent =
-            Intent(context, LivePageActivity::class.java)
+            pageTab(context, stub.address.url)
                 .putExtra(EXTRA_ADDRESS, stub.address.url)
                 .putExtra(EXTRA_TITLE, stub.title ?: path?.substringAfterLast('/'))
                 .putExtra(EXTRA_NO_PICTURES, noPictures)
@@ -464,10 +554,21 @@ class LivePageActivity : AppCompatActivity(), LivePageView.Events {
          */
         fun linkIntent(context: Context, url: String, title: String?): Intent? {
             val address = LivePageAddress.parse(url)?.takeIf { it.loadsOnThisPhone && LivePageProcess.supported } ?: return null
-            return Intent(context, LivePageActivity::class.java)
+            return pageTab(context, address.url)
                 .putExtra(EXTRA_ADDRESS, address.url)
                 .putExtra(EXTRA_TITLE, title?.trim()?.takeIf { it.isNotEmpty() })
                 .putExtra(EXTRA_FROM_LINK, true)
         }
+
+        /**
+         * A live page as a tab of its own: a task per address (its data names it, without a text
+         * directive), so opening it again shows its tab ([onNewIntent]); the task goes with its window
+         * (autoRemoveFromRecents).
+         */
+        private fun pageTab(context: Context, url: String): Intent =
+            Intent(context, LivePageActivity::class.java)
+                .setData(Uri.parse(livePageTabUri(url)))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+                .apply { if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
     }
 }

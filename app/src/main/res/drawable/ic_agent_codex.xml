@@ -1,0 +1,17 @@
+<!-- Written for Thoughts. License is GPLv3. Codex, as the symbol of who answers a note (a terminal prompt on a dark tile). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="?attr/colorOnSurface"
+        android:pathData="M6,2.5 L18,2.5 A3.5,3.5 0 0,1 21.5,6 L21.5,18 A3.5,3.5 0 0,1 18,21.5 L6,21.5 A3.5,3.5 0 0,1 2.5,18 L2.5,6 A3.5,3.5 0 0,1 6,2.5 Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="?attr/colorSurface"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M7.5,8.5 L11,12 L7.5,15.5 M13,15.5 L17,15.5" />
+</vector>
