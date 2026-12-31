@@ -872,7 +872,9 @@ class SourceEditQueue internal constructor(
         for (edit in timed("scan_working_files") { store.externalEdits() }) {
             // A change another app made in the shared folder is not queued until the user confirms it.
             if (edit.outside) continue
-            enqueueMergeSave(edit.snapshot, edit.contents, notifySync = false)
+            // Through enqueueSave: this phone may move its folders while the files are scanned.
+            enqueueSave(edit.snapshot, requireNotNull(edit.snapshot.bundlePdfFilename), requireNotNull(edit.snapshot.bundlePdfSha256),
+                edit.contents, notifySync = false)
             queued += 1
         }
         if (queued > 0) PendingChangesSignal.notifyChanged()
@@ -903,6 +905,11 @@ class SourceEditQueue internal constructor(
 
     fun pendingRequestId(snapshot: SourceSnapshot): String? =
         snapshot.bundleId?.let { offlineStore?.queueState(snapshot.sourceFile)?.requestId }
+
+    /** True when [requestFile] saves a source that waits for the edit of the file it moves onto ([SourceFolderNames.waitingMoves]). */
+    internal fun waitsForMovedSource(requestFile: File): Boolean = SourceFolderNames.waitingMoves.let { waiting ->
+        waiting.isNotEmpty() && parseObject(requestFile)?.string("source_file") in waiting
+    }
 
     /** True when a local source mutation still has to reach Fedora. */
     fun hasPendingSave(): Boolean = requestDirectory.listFiles { file ->

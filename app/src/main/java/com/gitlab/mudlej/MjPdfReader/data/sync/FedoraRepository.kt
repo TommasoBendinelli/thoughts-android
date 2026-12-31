@@ -594,6 +594,18 @@ internal fun sourceBaseDecision(
     )
 }
 
+/**
+ * Sends a source edit. A server restored to an earlier state (a migration rolled back) no longer has
+ * the version the edit was made on, although this phone synchronized it: then that goes first.
+ */
+internal inline fun <T> applyWithBase(baseMissing: () -> Boolean, uploadBase: () -> Unit, apply: () -> T): T = try {
+    apply()
+} catch (error: ServerException) {
+    if (error.statusCode != 409 || !baseMissing()) throw error
+    uploadBase()
+    apply()
+}
+
 internal fun staleSourceMergeBase(
     current: ServerSourceSnapshot,
     baseSha256: String,
@@ -3088,8 +3100,11 @@ class FedoraRepository(
         }
         // Publish every local change before asking Fedora whether the resulting source
         // frontier needs a PDF update. This keeps Sync as the single user action.
+        var halted: DefaultFolderMoveMigration.Halted? = null
         val pass = SYNC_MUTEX.withLock {
-            if (explicit) diagnostics.measure("control_library_projects") {
+            halted = if (explicit) diagnostics.measureSuspending("control_follow_source_folders") { followSourceFolders(client) }
+                else followDefaultFolderMoves()
+            if (explicit && halted == null) diagnostics.measure("control_library_projects") {
                 // A Project change the server refuses is set aside; the Sync goes on to pull.
                 LibraryProjectStore(appContext).synchronize(client).forEach { refused ->
                     SyncOperationStore(appContext).append(
@@ -3108,6 +3123,8 @@ class FedoraRepository(
                 )
             }
         }
+        // Comments, cards and other records went on; sources and Project changes wait.
+        halted?.let { throw it }
         if (!sourceMutationsAllowRender(pass.sourceAttention)) {
             return ControlSyncResult(
                 buildsActive = false,
@@ -3189,8 +3206,13 @@ class FedoraRepository(
         explicit: Boolean,
         operationId: String?,
     ): ControlSyncResult {
-        migrateDefaultFolderIfNeeded()
-        migrateSourceFolderNamesIfNeeded()
+        followSourceFolders(client)?.let { halted ->
+            reconcileDeviceSequenceState(client)
+            captureReviewCards()
+            captureReviewEvents()
+            drainOutbox(client, targetPdfFilename, holdSourceChanges = true)
+            throw halted
+        }
         val sourceQueue = SourceEditQueue(appContext, scheduleRequests = false)
         val activeSourceRequestIds = prepareSourceMutationsForDeviceSequenceReconciliation(
             sourceQueue,
@@ -3202,8 +3224,7 @@ class FedoraRepository(
         captureReviewEvents()
         val pass = drainOutbox(client, targetPdfFilename, retryProposalFailures = explicit)
         requireReviewSourceTransactionsDelivered()
-        syncSourceRequests(client, targetPdfFilename, requestBuilds = false)
-        sourceQueue.recoverDeliveredRequests()
+        deliverSourceRequests(client, sourceQueue, targetPdfFilename)
         val sourceAttention = sourceQueue.blockingSourceMutations(targetPdfFilename)
         if (!sourceMutationsAllowRender(sourceAttention)) {
             return ControlSyncResult(
@@ -3370,7 +3391,9 @@ class FedoraRepository(
         stage("control_default_folder_migration") { migrateDefaultFolderIfNeeded() }
         // Likewise Fedora may have renamed its connected source folders (source-folder-names).
         stage("control_source_folder_names_migration") { migrateSourceFolderNamesIfNeeded() }
-        val sourceQueue = if (includeSourceRequests) {
+        // Last, it may have moved the default folders' files into them (one folder kind).
+        val halted = stage("control_default_folder_moves") { followDefaultFolderMoves() }
+        val sourceQueue = if (includeSourceRequests && halted == null) {
             SourceEditQueue(appContext, scheduleRequests = false)
         } else {
             null
@@ -3394,13 +3417,12 @@ class FedoraRepository(
         stage("control_capture_review_cards") { captureReviewCards() }
         stage("control_capture_review_events") { captureReviewEvents() }
         val pass = stage("control_drain_outbox") {
-            drainOutbox(client, targetPdfFilename, retryProposalFailures = includeSourceRequests)
+            drainOutbox(client, targetPdfFilename, retryProposalFailures = includeSourceRequests, holdSourceChanges = halted != null)
         }
-        stage("control_verify_review_delivery") { requireReviewSourceTransactionsDelivered() }
+        if (halted == null) stage("control_verify_review_delivery") { requireReviewSourceTransactionsDelivered() }
         var sourceAttention = emptyList<PendingSourceMutation>()
         if (sourceQueue != null) {
-            stage("control_sync_source_requests") { syncSourceRequests(client, targetPdfFilename) }
-            sourceQueue.recoverDeliveredRequests()
+            stage("control_sync_source_requests") { deliverSourceRequests(client, sourceQueue, targetPdfFilename) }
             sourceAttention = sourceQueue.blockingSourceMutations(targetPdfFilename)
         }
         return pass.copy(sourceAttention = sourceAttention)
@@ -3534,6 +3556,61 @@ class FedoraRepository(
     }
 
     /**
+     * Follows what the server did to its source folders, before anything reads or sends a source:
+     * fetches the Project catalogue, which names the changes, and applies them in their order.
+     * Callers hold [SYNC_MUTEX]. Not null: sources and Project changes must not be synchronized.
+     */
+    private suspend fun followSourceFolders(client: SyncClient, snapshot: LibrarySnapshot? = null): DefaultFolderMoveMigration.Halted? {
+        withContext(Dispatchers.IO) { LibraryProjectStore(appContext).refreshCatalogue(client) }
+        migrateDefaultFolderIfNeeded(snapshot)
+        migrateSourceFolderNamesIfNeeded(client, snapshot)
+        return followDefaultFolderMoves()
+    }
+
+    /**
+     * Moves this phone's files, stored paths and queued changes for every default folder whose files
+     * the server moved ([DefaultFolderMoveMigration]). When the server undid a move this phone had
+     * followed, nothing is touched and the reason is returned, until the server moves the folder again.
+     */
+    private suspend fun followDefaultFolderMoves(): DefaultFolderMoveMigration.Halted? = withContext(Dispatchers.IO) {
+        val moves = LibraryProjectStore(appContext).storedDefaultFolderMoves() ?: return@withContext null
+        val migration = DefaultFolderMoveMigration.forContext(appContext, database)
+        val interrupted = migration.interrupted()
+        try {
+            if (interrupted) migration.run(emptyList())
+            if (migration.undone(moves).isNotEmpty()) {
+                val unsent = SourceEditQueue(appContext, scheduleRequests = false).pendingSourceMutations().map { it.sourceFile }
+                return@withContext DefaultFolderMoveMigration.Halted(
+                    undoneMovesMessage(unsent, LibraryProjectStore(appContext).pendingCount()))
+            }
+            if (migration.needed(moves)) {
+                // Edits other apps made in the working files are queued first, with the base they were made on.
+                SourceEditQueue(appContext, scheduleRequests = false).captureExternalEdits()
+                migration.run(moves)
+            } else if (!interrupted) return@withContext null
+        } catch (problem: DefaultFolderMoveMigration.Problem) {
+            return@withContext DefaultFolderMoveMigration.Halted(problem.message.orEmpty())
+        }
+        Log.i("ThoughtsSync", "Default folders moved on this phone: ${migration.applied().size}")
+        runCatching { com.gitlab.mudlej.MjPdfReader.data.source.OfflineSourceBundleStore(appContext).annotationIndex.invalidate() }
+        com.gitlab.mudlej.MjPdfReader.data.source.SourceCommentSnapshot.invalidate()
+        com.gitlab.mudlej.MjPdfReader.data.source.SourceCommentChanges.changes.tryEmit(Unit)
+        PendingChangesSignal.notifyChanged()
+        null
+    }
+
+    /**
+     * Sends the queued source edits. An old copy that waited because the file it moves onto had
+     * unsent edits too follows once those are delivered, in the same Sync.
+     */
+    private suspend fun deliverSourceRequests(client: SyncClient, queue: SourceEditQueue, targetPdfFilename: String?) {
+        do {
+            syncSourceRequests(client, targetPdfFilename)
+            queue.recoverDeliveredRequests()
+        } while (withContext(Dispatchers.IO) { DefaultFolderMoveMigration.forContext(appContext, database).release() })
+    }
+
+    /**
      * Activating the PDF generation moves readers off the generation pinned during Sync. The source
      * scan started when the new sources were installed read new working copies against the pinned
      * PDFs, found no source for every changed document and marked its project incomplete, which
@@ -3603,10 +3680,8 @@ class FedoraRepository(
         }
         var installedAndPrunedBundleId: String? = null
         if (snapshot != null) {
-            // A bundle naming `default` must not be installed over working copies still under `documents`.
-            migrateDefaultFolderIfNeeded(snapshot)
-            // Nor a bundle naming renamed connected folders over working copies under the old names.
-            migrateSourceFolderNamesIfNeeded(client, snapshot)
+            // A bundle must not be installed over working copies still in the folders the server had before.
+            followSourceFolders(client, snapshot)?.let { throw it }
             LibraryHeadStateStore(appContext).publish(snapshot)
             // Prepare the complete captured source set before switching the reading generation.
             // A project must never expose a mixture of its old and new document versions.
@@ -3713,6 +3788,7 @@ class FedoraRepository(
         ) {
             throw ArtifactPlanSupersededException()
         }
+        followSourceFolders(client)?.let { throw it }
         OfflineSourceBundleStore(appContext).pinReaderGeneration()
         val activateSourceArtifact = syncTargetSourceBundle(publication, client, transferPlan)
         activateSourceArtifact?.invoke()
@@ -4187,6 +4263,8 @@ class FedoraRepository(
         client: SyncClient,
         targetPdfFilename: String? = null,
         retryProposalFailures: Boolean = false,
+        /** This phone cannot follow the server's folders now: what changes a source waits, comments and cards go on. */
+        holdSourceChanges: Boolean = false,
     ): DeltaPassResult {
         recoverSourceCommentJournals()
         dao.retireVoiceOperations()
@@ -4241,17 +4319,16 @@ class FedoraRepository(
         val anchorJobs = linkedSetOf<String>()
         var uploadedOperations = false
         while (true) {
-            val pending = if (targetPdfFilename == null) {
+            val pending = if (targetPdfFilename == null && !holdSourceChanges) {
                 dao.pending(200)
             } else {
                 val all = dao.undelivered()
-                    .filter { it.deliveryState == ThoughtsOutboxEntity.STATE_PENDING }
-                val projectionEntities = dao.projections().map { it.toScopedEntity() }
-                val targetKeys = documentScopedEntityKeys(
-                    targetPdfFilename,
-                    projectionEntities + all.map { it.toScopedEntity() },
-                )
-                all.filter { it.scopedKey() in targetKeys }.take(200)
+                    .filter { it.deliveryState == ThoughtsOutboxEntity.STATE_PENDING && !(holdSourceChanges && it.changesSource()) }
+                val targetKeys = targetPdfFilename?.let { target ->
+                    val projectionEntities = dao.projections().map { it.toScopedEntity() }
+                    documentScopedEntityKeys(target, projectionEntities + all.map { it.toScopedEntity() })
+                }
+                all.filter { targetKeys == null || it.scopedKey() in targetKeys }.take(200)
             }
             if (pending.isEmpty()) {
                 // A duplicate captured during this Sync is rejected by the upload above.
@@ -4737,6 +4814,7 @@ class FedoraRepository(
                 .orEmpty()
                 .sortedBy(File::lastModified)
                 .forEach { requestFile ->
+                    if (queue.waitsForMovedSource(requestFile)) return@forEach
                     if (targetPdfFilename != null) {
                         val requestTarget = runCatching {
                             JsonParser.parseString(requestFile.readText()).asJsonObject
@@ -5034,7 +5112,11 @@ class FedoraRepository(
         val claims = queue.requestProposalDecisions(request)
         val upload = ProposalDecisionClaims.forUpload(claims, path, contents)
         val (applyClient, exchange) = proposalDecisionClient(client, upload.send)
-        val result = applyClient.applySource(payload)
+        val baseBytes = request.safeString("base_contents")?.toByteArray(StandardCharsets.UTF_8)?.takeIf { sha256(it) == snapshot.objectSha256 }
+        val result = applyWithBase(
+            baseMissing = { baseBytes != null && !client.hasObject(snapshot.objectSha256) },
+            uploadBase = { uploadSourceObject(client, requireNotNull(baseBytes)) },
+        ) { applyClient.applySource(payload) }
         recordLogicalUpload(payload)
         if (result.outcome == "conflict") {
             writeSourceReceipt(
@@ -7524,6 +7606,15 @@ class FedoraRepository(
                 if (migration.interrupted()) withContext(Dispatchers.IO) {
                     runCatching { migration.run(LibraryProjectStore(context).storedSourceFolderRenames()) }
                 }.onFailure { Log.w("ThoughtsSync", "The source-folder-names migration is still incomplete", it) }
+            }
+        }
+
+        /** At process start: finishes moving the default folders' files where a crash interrupted it, under the Sync lock. */
+        internal suspend fun resumeInterruptedDefaultFolderMoves(context: Context) {
+            val migration = DefaultFolderMoveMigration.forContext(context, AppDatabase.getInstance(context))
+            SYNC_MUTEX.withLock {
+                withContext(Dispatchers.IO) { runCatching { if (migration.interrupted()) migration.run(emptyList()) } }
+                    .onFailure { Log.w("ThoughtsSync", "The default folders' files are not all moved yet", it) }
             }
         }
 

@@ -88,6 +88,30 @@ class RefusedLocalChangesTest {
         assertEquals(listOf("op-3"), sendableProjectChanges(state).map { it.get("operation_id").asString })
     }
 
+    /** An import the folder's .ThoughtIgnore would hide (one folder kind): the Sync details name the rule. */
+    @Test
+    fun aPdfHiddenByAnIgnoreRuleIsSetAsideWithTheServersWords() {
+        val detail = "The rule *.pdf in docs-a/.ThoughtIgnore would hide paper.pdf. Change the rule, then import it again."
+        val hidden = ServerException(409, """{"detail":"$detail","error_code":"hidden_by_ignore_rule"}""")
+        val import = change("op-1", "project-a", "import", "Paper").apply { addProperty("filename", "paper.pdf") }
+        val state = state(import, change("op-2", "project-b"))
+        val sent = mutableListOf<String>()
+        repeat(2) {
+            val outcome = drainQueuedProjectChanges(
+                next = { failed -> nextProjectChangeToSend(state, failed)?.deepCopy() },
+                send = { operation ->
+                    sent += operation.get("operation_id").asString
+                    if (sent.last() == "op-1") throw hidden
+                    state.getAsJsonArray("pending").remove(1)
+                },
+                setAside = { operation, error -> setProjectChangeAside(state, operation.get("operation_id").asString, refusalDetail(error), 1_000) },
+            )
+            assertTrue(outcome.failures.isEmpty())
+        }
+        assertEquals(listOf("op-1", "op-2"), sent)
+        assertEquals(detail, refusedProjectChanges(state).single().detail)
+    }
+
     @Test
     fun aFailureThatIsNoRefusalStillFailsTheSyncAndIsSentAgain() {
         val state = state(change("op-1", "project-a"), change("op-2", "project-b"))

@@ -982,6 +982,7 @@ internal fun userFacingSyncFailureMessage(
         }
     }
     causes.filterIsInstance<LibraryMutationConflictException>().firstOrNull()?.let { return it.userMessage }
+    causes.firstOrNull { it is DefaultFolderMoveMigration.Halted }?.message?.let { return it }
     if (causes.any { it is ServerException }) return SyncOperationStore.USER_MESSAGE_REJECTED
     val connectionFailure = causes.any {
         it is ConnectException ||

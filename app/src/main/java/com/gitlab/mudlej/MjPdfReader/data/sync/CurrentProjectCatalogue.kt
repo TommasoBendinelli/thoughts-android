@@ -15,10 +15,11 @@ internal fun currentManifestProjects(cached: JsonArray): JsonArray = JsonArray()
     for (raw in cached) {
         val project = raw.asJsonObject.deepCopy()
         val configuration = project.getAsJsonObject("project_configuration") ?: continue
-        require(configuration.get("schema_version")?.asInt == 5 &&
+        require(configuration.get("schema_version")?.asInt in setOf(5, ONE_FOLDER_KIND) &&
             configuration.get("kind")?.asString == "thoughts-project") { "Unsupported Project configuration; Sync the current manifest." }
         val id = configuration.get("id").asString
         require(project.get("id")?.asString == id && ids.add(id)) { "Conflicting Project identity." }
+        if (hasOneFolderKind(project)) requireOneFolderKind(configuration)
         val documents = project.getAsJsonArray("documents").associateBy { it.asJsonObject.get("document_id")?.asString }
         val ordered = JsonArray()
         for (value in configuration.getAsJsonArray("documents")) {
@@ -40,9 +41,16 @@ internal fun currentManifestProjects(cached: JsonArray): JsonArray = JsonArray()
 /**
  * An explicit local Create operation uses the same stable folder identities as the server. Its
  * default folder is named [segment], the one the Library already uses (Rule 5 of the
- * default-folder rename); Fedora decides at Sync.
+ * default-folder rename); Fedora decides at Sync. Without a [segment] it is a version 6 Project,
+ * whose first folder the server makes.
  */
-internal fun emptyProjectConfiguration(id: String, name: String, segment: String = DefaultFolder.LEGACY): JsonObject {
+internal fun emptyProjectConfiguration(id: String, name: String, segment: String? = DefaultFolder.LEGACY): JsonObject {
+    if (segment == null) return JsonObject().apply {
+        addProperty("schema_version", ONE_FOLDER_KIND); addProperty("kind", "thoughts-project")
+        addProperty("id", id); addProperty("name", name)
+        add("source_folders", JsonArray()); add("documents", JsonArray())
+        add("rendering", JsonObject()); add("document_names", JsonObject())
+    }
     fun identity(prefix: String): String {
         val namespace = UUID.fromString("6ba7b811-9dad-11d1-80b4-00c04fd430c8")
         val bytes = ByteBuffer.allocate(16).putLong(namespace.mostSignificantBits).putLong(namespace.leastSignificantBits).array()

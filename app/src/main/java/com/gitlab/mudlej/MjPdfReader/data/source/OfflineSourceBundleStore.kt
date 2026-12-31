@@ -3296,20 +3296,21 @@ private val PROJECT_STYLE_OVERRIDE_PATH =
 /**
  * [manifest] with the connected folders named as this phone calls them now
  * ([SourceFolderNames.localRenames]). A bundle that already names a new folder was built after
- * Fedora's rename and is read as it is; SyncTeX keeps its build paths, source text stays.
+ * Fedora's rename and is read as it is; SyncTeX keeps its build paths, source text stays. Files of
+ * a default folder are read where this phone moved them ([SourceFolderNames.localMoves]).
  */
 internal fun followSourceFolderNames(manifest: JsonObject): JsonObject {
     val renames = SourceFolderNames.localRenames
-    if (renames.isEmpty()) return manifest
-    val news = renames.values.toSet()
-    val renamed = manifest.getAsJsonArray("sources")?.any { source ->
-        source.takeIf { it.isJsonObject }?.asJsonObject?.get("path")?.takeIf { it.isJsonPrimitive }?.asString
-            ?.let { SourceOwner.of(it) in news } == true
-    } == true
-    if (renamed) return manifest
-    return SourceFolderNames.rewriteJsonValues(manifest, renames) { key ->
-        key == "synctex_path" || DefaultFolder.SOURCE_TEXT(key)
-    }.asJsonObject
+    val moves = SourceFolderNames.localMoves
+    if (renames.isEmpty() && moves.isEmpty()) return manifest
+    val owners = manifest.getAsJsonArray("sources")?.mapNotNullTo(hashSetOf()) { source ->
+        source.takeIf { it.isJsonObject }?.asJsonObject?.get("path")?.takeIf { it.isJsonPrimitive }?.asString?.let(SourceOwner::of)
+    }.orEmpty()
+    val skip = { key: String -> key == "synctex_path" || DefaultFolder.SOURCE_TEXT(key) }
+    // A moved default folder's new folder was there before: only a source still in the old one tells.
+    val followed = if (owners.any(moves::containsKey)) SourceFolderNames.rewriteJsonValues(manifest, moves, skip).asJsonObject else manifest
+    if (owners.any(renames.values::contains)) return followed
+    return SourceFolderNames.rewriteJsonValues(followed, renames, skip).asJsonObject
 }
 
 private fun offlineResolutionId(bundleId: String, sourceFile: String): String =

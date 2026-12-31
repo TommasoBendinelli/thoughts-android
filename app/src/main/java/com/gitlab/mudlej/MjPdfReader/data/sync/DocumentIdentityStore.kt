@@ -72,7 +72,7 @@ class DocumentIdentityStore(
         { "The document has no permanent Library identifier" }.also { require(validId(it)) }
 
     fun forFile(file: File): JsonObject? = runCatching { synchronized(lock) {
-        if (!file.isFile) return@synchronized null
+        if (!file.isFile) return@synchronized movedFrom(file)
         if (file.canonicalFile.parentFile == pdfDirectory.canonicalFile) return@synchronized byFilename(file.name)
         readRegistry().getAsJsonObject("documents")?.entrySet()?.firstOrNull {
             val path = it.value.asJsonObject.get("local_path")?.asString
@@ -104,13 +104,31 @@ class DocumentIdentityStore(
         id
     }
 
-    /** The identity registered for [file]'s path, even after that local copy was deleted. */
+    /** Records that this phone moved the import [id] to [file]; a reader still open on the old path keeps its identity. */
+    fun moveImport(id: String, file: File): Unit = synchronized(lock) {
+        val state = readRegistry()
+        val entry = state.getAsJsonObject("documents")?.getAsJsonObject(id) ?: return
+        entry.get("local_path")?.let { entry.add("former_path", it) }
+        entry.addProperty("local_path", file.absolutePath)
+        val output = registry.startWrite()
+        try { output.write(state.toString().toByteArray()); registry.finishWrite(output) }
+        catch (error: Exception) { registry.failWrite(output); throw error }
+    }
+
+    private fun movedFrom(file: File): JsonObject? {
+        val path = file.absoluteFile.normalize().path
+        return readRegistry().getAsJsonObject("documents")?.entrySet()?.firstOrNull {
+            it.value.asJsonObject.get("former_path")?.asString?.let { former -> File(former).absoluteFile.normalize().path } == path && validId(it.key)
+        }?.value?.asJsonObject
+    }
+
+    /** The identity registered for [file]'s path, even after that local copy was deleted or moved. */
     fun forRegisteredPath(file: File): JsonObject? = runCatching { synchronized(lock) {
         val path = file.absoluteFile.normalize().path
         readRegistry().getAsJsonObject("documents")?.entrySet()?.firstOrNull {
             val registered = it.value.asJsonObject.get("local_path")?.asString
             registered != null && File(registered).absoluteFile.normalize().path == path && validId(it.key)
-        }?.value?.asJsonObject
+        }?.value?.asJsonObject ?: movedFrom(file)
     } }.getOrNull()
 
     /** Forgets an import that was withdrawn before Fedora received it; published identities stay. */

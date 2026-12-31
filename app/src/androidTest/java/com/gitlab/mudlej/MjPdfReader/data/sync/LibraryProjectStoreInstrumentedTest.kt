@@ -10,6 +10,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryProjectStoreInstrumentedTest {
+    private fun stagedDocuments(projectId: String) = File(ThoughtsLocalStore.privateRoot(),
+        stagedImportFolder(JsonObject().apply { addProperty("id", projectId) }))
+
     @Test fun queuedChangesFollowTheRenamedDefaultFolder() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "project-store-default-rename").apply { deleteRecursively(); mkdirs() }
@@ -145,12 +148,12 @@ class LibraryProjectStoreInstrumentedTest {
             assertNotEquals(documents[0].get("filename"), documents[1].get("filename"))
             for ((index, document) in documents.withIndex()) {
                 val file = File(document.get("local_path").asString)
-                assertEquals(ThoughtsLocalStore.projectDocuments(ids[index]), file.parentFile)
+                assertEquals(stagedDocuments(ids[index]), file.parentFile)
                 assertArrayEquals(input.readBytes(), file.readBytes())
             }
         } finally {
             root.deleteRecursively()
-            ids.forEach { ThoughtsLocalStore.projectDocuments(it).parentFile?.deleteRecursively() }
+            ids.forEach { stagedDocuments(it).parentFile?.deleteRecursively() }
         }
     }
 
@@ -160,7 +163,7 @@ class LibraryProjectStoreInstrumentedTest {
         val projectId = "new:" + java.util.UUID.randomUUID()
         val folderId = java.util.UUID.randomUUID().toString()
         val root = File(context.cacheDir, "project-import-configuration-$projectId").apply { mkdirs() }
-        val managed = ThoughtsLocalStore.projectDocuments(projectId)
+        val managed = stagedDocuments(projectId)
         try {
             val project = JsonParser.parseString("""{
                 "id":"$projectId", "revision":1, "name":"Papers", "source_project":"",

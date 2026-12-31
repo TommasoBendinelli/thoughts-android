@@ -95,9 +95,9 @@ internal class SourceFolderNamesMigration(
         report = rewriteSourceEditorState(map, report, problems)
         if (problems.isNotEmpty()) fail(started, applied, renames, problems)
         var rewritten = report.rewrittenFiles
-        for (tree in layout.jsonTrees) rewritten += rewriteJsonTree(tree, map)
+        for (tree in layout.jsonTrees) rewritten += rewriteJsonTree(layout, tree, map)
         lockedRewrites.forEach { it(map) }
-        val dropped = dropCaches()
+        val dropped = dropCaches(layout)
         val rows = sql?.let { rewriteDatabase(it, map) } ?: 0
         report = report.copy(rewrittenFiles = rewritten, rewrittenRows = rows, droppedCaches = dropped)
         writeJournal(PHASE_DONE, started, (applied + renames).distinct(), emptyList(), report, null)
@@ -214,7 +214,7 @@ internal class SourceFolderNamesMigration(
             renamed++
         }
         // Everything else in the source editor's state names paths only in its contents.
-        rewritten += rewriteJsonTree(layout.sourceEditor, map)
+        rewritten += rewriteJsonTree(layout, layout.sourceEditor, map)
         return report.copy(rewrittenFiles = rewritten, renamedFiles = renamed)
     }
 
@@ -247,81 +247,6 @@ internal class SourceFolderNamesMigration(
         }
     }
 
-    // Step 3: other JSON state --------------------------------------------------------------
-
-    private fun rewriteJsonTree(tree: File, map: Map<String, String>): Int {
-        if (!tree.exists()) return 0
-        val workingTree = layout.folderRoots.firstOrNull()?.canonicalFile
-        var rewritten = 0
-        tree.walkTopDown()
-            .onEnter { directory ->
-                directory == tree || (directory.name !in EXCLUDED_DIRECTORIES && !directory.name.endsWith(".documents") &&
-                    directory.canonicalFile != workingTree)
-            }
-            .filter { it.isFile && it.extension == "json" && it.length() <= MAX_JSON_BYTES }
-            .forEach { file ->
-                val raw = runCatching { file.readText() }.getOrNull() ?: return@forEach
-                if (!SourceFolderNames.contains(raw, map)) return@forEach
-                val parsed = runCatching { JsonParser.parseString(raw) }.getOrNull() ?: return@forEach
-                val replacement = SourceFolderNames.rewriteJsonValues(parsed, map, SKIP_KEYS)
-                if (replacement !== parsed) { DefaultFolderMigration.atomicWrite(file, replacement.toString()); rewritten++ }
-            }
-        return rewritten
-    }
-
-    // Step 4 ---------------------------------------------------------------------------------
-
-    private fun dropCaches(): Int {
-        var dropped = 0
-        val snapshots = File(layout.sourceEditor, "snapshots")
-        if (snapshots.exists()) { snapshots.deleteRecursively(); dropped++ }
-        File(layout.sourceEditor, "offline").walkTopDown()
-            .onEnter { it.name !in EXCLUDED_DIRECTORIES || it.name == "offline" }
-            .filter { it.isFile && it.name in DERIVED_CACHES }
-            .toList()
-            .forEach { if (it.delete()) dropped++ }
-        return dropped
-    }
-
-    // Step 3: Room ---------------------------------------------------------------------------
-
-    private fun rewriteDatabase(sql: DefaultFolderSql, map: Map<String, String>): Int = sql.transaction {
-        var changed = 0
-        val olds = map.keys.sorted()
-        val tables = sql.query("SELECT name FROM sqlite_master WHERE type = 'table'").map { it[0] as String }
-        for (table in tables) {
-            if (table in SKIPPED_TABLES || table.startsWith("sqlite_")) continue
-            val columns = sql.query("PRAGMA table_info(`$table`)")
-                .filter { (it[2] as? String).orEmpty().uppercase().contains("TEXT") }
-                .map { it[1] as String }
-                .filter { "$table.$it" !in SKIPPED_COLUMNS }
-            for (column in columns) {
-                // instr() is case-sensitive like Rule P; the token check happens in Kotlin.
-                val filter = olds.joinToString(" OR ") { "instr(`$column`, ?) > 0" }
-                val rows = sql.query("SELECT rowid, `$column` FROM `$table` WHERE $filter", olds.toTypedArray<Any?>())
-                for (row in rows) {
-                    val value = row[1] as? String ?: continue
-                    val rewritten = rewriteColumnValue(value, map)
-                    if (rewritten == value) continue
-                    // A row already stored under the new path is newer (Fedora sent it): it wins.
-                    if (sql.update("UPDATE OR IGNORE `$table` SET `$column` = ? WHERE rowid = ?", arrayOf(rewritten, row[0])) == 0) {
-                        sql.update("DELETE FROM `$table` WHERE rowid = ?", arrayOf(row[0]))
-                    }
-                    changed++
-                }
-            }
-        }
-        if ("CurrentSourceAnnotation" in tables) sql.update("DELETE FROM CurrentSourceAnnotation")
-        // Review cards cached in memory are reread when the review generation moves.
-        if (changed > 0 && "ReviewMeta" in tables) sql.update("UPDATE ReviewMeta SET generation = generation + 1 WHERE id = 1")
-        if ("ThoughtsCommentScope" in tables) {
-            val stale = sql.query("SELECT scopeKey FROM ThoughtsCommentScope WHERE " + olds.joinToString(" OR ") { "instr(scopeKey, ?) > 0" },
-                olds.toTypedArray<Any?>()).any { SourceFolderNames.contains(it[0] as String, map) }
-            if (stale || changed > 0) changed += rebuildCommentScopeIndex(sql)
-        }
-        changed
-    }
-
     companion object {
         const val PHASE_STARTED = "started"
         const val PHASE_MOVING = "moving"
@@ -348,9 +273,90 @@ internal class SourceFolderNamesMigration(
             "VoiceCapture.transcript", "VoiceCapture.transcriptionJson", "VoiceCapture.detectedLanguagesJson",
             "ThoughtsSyncState.lastSyncErrorMessage", "ThoughtsOutbox.failureDetail",
         )
-        /** Keys never rewritten: source text, and M itself where a store keeps it. */
-        val SKIP_KEYS: (String) -> Boolean = { key -> DefaultFolder.SOURCE_TEXT(key) || key == RENAMES_KEY }
+        /** Keys never rewritten: source text, and the server's maps themselves where a store keeps them. */
+        val SKIP_KEYS: (String) -> Boolean = { key -> DefaultFolder.SOURCE_TEXT(key) || key == RENAMES_KEY || key == DefaultFolderMove.KEY }
         const val RENAMES_KEY = "source_folder_renames"
+        private const val PROJECTS = ".thoughts/projects/"
+
+        internal fun rewriteJsonTree(
+            layout: DefaultFolderMigration.Layout, tree: File, map: Map<String, String>, beforeWrite: () -> Unit = {},
+        ): Int {
+            if (!tree.exists()) return 0
+            val workingTree = layout.folderRoots.firstOrNull()?.canonicalFile
+            var rewritten = 0
+            tree.walkTopDown()
+                .onEnter { directory ->
+                    directory == tree || (directory.name !in EXCLUDED_DIRECTORIES && !directory.name.endsWith(".documents") &&
+                        directory.canonicalFile != workingTree)
+                }
+                .filter { it.isFile && it.extension == "json" && it.length() <= MAX_JSON_BYTES }
+                .forEach { file ->
+                    val raw = runCatching { file.readText() }.getOrNull() ?: return@forEach
+                    if (!SourceFolderNames.contains(raw, map)) return@forEach
+                    val parsed = runCatching { JsonParser.parseString(raw) }.getOrNull() ?: return@forEach
+                    val replacement = SourceFolderNames.rewriteJsonValues(parsed, map, SKIP_KEYS)
+                    if (replacement !== parsed) { beforeWrite(); DefaultFolderMigration.atomicWrite(file, replacement.toString()); rewritten++ }
+                }
+            return rewritten
+        }
+
+        internal fun dropCaches(layout: DefaultFolderMigration.Layout): Int {
+            var dropped = 0
+            val snapshots = File(layout.sourceEditor, "snapshots")
+            if (snapshots.exists()) { snapshots.deleteRecursively(); dropped++ }
+            File(layout.sourceEditor, "offline").walkTopDown()
+                .onEnter { it.name !in EXCLUDED_DIRECTORIES || it.name == "offline" }
+                .filter { it.isFile && it.name in DERIVED_CACHES }
+                .toList()
+                .forEach { if (it.delete()) dropped++ }
+            return dropped
+        }
+
+        /**
+         * Rule P with [map] on every table. [replaced] (old path to new path) names sources whose old
+         * copy replaces the new one, together with the revision its edits were made on.
+         */
+        internal fun rewriteDatabase(
+            sql: DefaultFolderSql, map: Map<String, String>, replaced: Map<String, String> = emptyMap(),
+        ): Int = sql.transaction {
+            var changed = 0
+            // One search for all default folders, which start alike.
+            val olds = map.keys.map { if (it.startsWith(PROJECTS)) PROJECTS else it }.distinct().sorted()
+            for ((old, new) in replaced) sql.update(
+                "DELETE FROM ThoughtsSourceSnapshot WHERE path = ? AND EXISTS (SELECT 1 FROM ThoughtsSourceSnapshot WHERE path = ?)", arrayOf(new, old))
+            val tables = sql.query("SELECT name FROM sqlite_master WHERE type = 'table'").map { it[0] as String }
+            for (table in tables) {
+                if (table in SKIPPED_TABLES || table.startsWith("sqlite_")) continue
+                val columns = sql.query("PRAGMA table_info(`$table`)")
+                    .filter { (it[2] as? String).orEmpty().uppercase().contains("TEXT") }
+                    .map { it[1] as String }
+                    .filter { "$table.$it" !in SKIPPED_COLUMNS }
+                for (column in columns) {
+                    // instr() is case-sensitive like Rule P; the token check happens in Kotlin.
+                    val filter = olds.joinToString(" OR ") { "instr(`$column`, ?) > 0" }
+                    val rows = sql.query("SELECT rowid, `$column` FROM `$table` WHERE $filter", olds.toTypedArray<Any?>())
+                    for (row in rows) {
+                        val value = row[1] as? String ?: continue
+                        val rewritten = rewriteColumnValue(value, map)
+                        if (rewritten == value) continue
+                        // A row already stored under the new path is newer (Fedora sent it): it wins.
+                        if (sql.update("UPDATE OR IGNORE `$table` SET `$column` = ? WHERE rowid = ?", arrayOf(rewritten, row[0])) == 0) {
+                            sql.update("DELETE FROM `$table` WHERE rowid = ?", arrayOf(row[0]))
+                        }
+                        changed++
+                    }
+                }
+            }
+            if ("CurrentSourceAnnotation" in tables) sql.update("DELETE FROM CurrentSourceAnnotation")
+            // Review cards cached in memory are reread when the review generation moves.
+            if (changed > 0 && "ReviewMeta" in tables) sql.update("UPDATE ReviewMeta SET generation = generation + 1 WHERE id = 1")
+            if ("ThoughtsCommentScope" in tables) {
+                val stale = sql.query("SELECT scopeKey FROM ThoughtsCommentScope WHERE " + olds.joinToString(" OR ") { "instr(scopeKey, ?) > 0" },
+                    olds.toTypedArray<Any?>()).any { SourceFolderNames.contains(it[0] as String, map) }
+                if (stale || changed > 0) changed += rebuildCommentScopeIndex(sql)
+            }
+            changed
+        }
 
         /** Rule P on one stored value: JSON field by field (source text kept), plain text unless it is multi-line. */
         internal fun rewriteColumnValue(value: String, map: Map<String, String>): String {
@@ -383,29 +389,34 @@ internal class SourceFolderNamesMigration(
         }
 
         fun forContext(context: Context, database: androidx.room.RoomDatabase): SourceFolderNamesMigration {
-            val files = context.filesDir
             return SourceFolderNamesMigration(
-                DefaultFolderMigration.Layout(
-                    journal = journal(context),
-                    folderRoots = listOf(
-                        com.gitlab.mudlej.MjPdfReader.data.source.OfflineSourceBundleStore.workingDirectory(context),
-                        ThoughtsLocalStore.privateRoot(),
-                    ),
-                    sourceEditor = File(files, "source-editor"),
-                    proposalReview = File(files, "proposal-review"),
-                    jsonTrees = listOf(
-                        ThoughtsLocalStore.sourceRequests(), ThoughtsLocalStore.sourceReceipts(),
-                        ThoughtsLocalStore.renderRequests(), ThoughtsLocalStore.renderReceipts(),
-                        ThoughtsLocalStore.comments(), File(ThoughtsLocalStore.privateRoot(), "reviews"),
-                        File(files, "review-source-transactions"), File(files, "comment-delivery-outbox"),
-                        File(files, "source-comment-snapshot.json"), File(files, "proposal-original-previews"),
-                        File(files, "library-imports"), File(files, "annotations"),
-                    ),
-                ),
+                layout(context, journal(context)),
                 RoomDefaultFolderSql(database),
                 listOf(
                     { map -> LibraryProjectStore(context).rewriteSourceFolderNames(map) },
                     { map -> DocumentIdentityStore().rewriteSourceFolderNames(map) },
+                ),
+            )
+        }
+
+        /** Everything of this phone that names a source, shared with [DefaultFolderMoveMigration]. */
+        internal fun layout(context: Context, journal: File): DefaultFolderMigration.Layout {
+            val files = context.filesDir
+            return DefaultFolderMigration.Layout(
+                journal = journal,
+                folderRoots = listOf(
+                    com.gitlab.mudlej.MjPdfReader.data.source.OfflineSourceBundleStore.workingDirectory(context),
+                    ThoughtsLocalStore.privateRoot(),
+                ),
+                sourceEditor = File(files, "source-editor"),
+                proposalReview = File(files, "proposal-review"),
+                jsonTrees = listOf(
+                    ThoughtsLocalStore.sourceRequests(), ThoughtsLocalStore.sourceReceipts(),
+                    ThoughtsLocalStore.renderRequests(), ThoughtsLocalStore.renderReceipts(),
+                    ThoughtsLocalStore.comments(), File(ThoughtsLocalStore.privateRoot(), "reviews"),
+                    File(files, "review-source-transactions"), File(files, "comment-delivery-outbox"),
+                    File(files, "source-comment-snapshot.json"), File(files, "proposal-original-previews"),
+                    File(files, "library-imports"), File(files, "annotations"),
                 ),
             )
         }

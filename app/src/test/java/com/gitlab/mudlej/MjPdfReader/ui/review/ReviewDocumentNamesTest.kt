@@ -77,6 +77,13 @@ class ReviewDocumentNamesTest {
     @Test fun `removed document retains its source name instead of another document at same page`() {
         assertEquals("thoughts markdown design", names.name(card(14, "old", listOf("docs/tex/source/thoughts_markdown_design.tex"))))
     }
+    @Test fun `removed document of a version 6 Project retains its file name wherever it was`() {
+        fun name(version: Int) = ReviewDocumentNames(JsonParser.parseString("""[{"id":"p","documents":[],"project_configuration":{
+            "schema_version":$version,"source_folders":[{"folder_id":"f","path":"docs-notes"}],"documents":[]}}]""").asJsonArray,
+            emptyMap(), emptyMap()).name(card(1, "old", listOf("docs-notes/ideas/loss_curves.md")))
+        assertEquals("loss curves", name(6))
+        assertEquals("template.pdf", name(5))
+    }
     @Test fun `removed default folder document retains its file name`() {
         val folder = ".thoughts/projects/${"a".repeat(64)}/documents"
         assertEquals("weekly plan", names.name(card(14, "old", listOf("$folder/notes/weekly_plan.md"))))

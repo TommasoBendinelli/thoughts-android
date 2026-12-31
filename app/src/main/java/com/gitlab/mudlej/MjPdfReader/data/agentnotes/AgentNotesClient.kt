@@ -426,6 +426,7 @@ class AgentNotesClient(
             connection.readTimeout = readTimeout
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Authorization", "Bearer ${server.token}")
+            com.gitlab.mudlej.MjPdfReader.data.sync.TokenConnections.reportCapabilities(connection)
             connection.setRequestProperty("Accept", acceptHeader)
             if (writeBody != null && bodyLength != null) {
                 connection.doOutput = true

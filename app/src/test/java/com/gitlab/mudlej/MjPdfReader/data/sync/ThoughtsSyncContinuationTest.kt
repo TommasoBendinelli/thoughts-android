@@ -126,6 +126,8 @@ class ThoughtsSyncContinuationTest {
             SyncOperationStore.USER_MESSAGE_SYNC_FAILED,
             userFacingSyncFailureMessage(IllegalStateException("bad local state")),
         )
+        val undone = undoneMovesMessage(listOf("docs-a/notes.tex"), 0)
+        assertEquals(undone, userFacingSyncFailureMessage(java.io.IOException("wrapped", DefaultFolderMoveMigration.Halted(undone))))
         assertEquals(
             SyncOperationStore.USER_MESSAGE_PDF_BUILD_FAILED_TEX_SAVED,
             userFacingSyncFailureMessage(

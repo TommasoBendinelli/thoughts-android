@@ -1,0 +1,416 @@
+{
+ "about": "GET /v1/library/projects of a test server, before and after the action import of paper.pdf into new:reading and first.pdf into new:empty.",
+ "before": {
+  "schema_version": 1,
+  "projects": [
+   {
+    "id": "new:empty",
+    "name": "Empty",
+    "revision": 1,
+    "source_folders": [],
+    "target": "",
+    "documents": [],
+    "sources": [],
+    "unpublished_documents": [],
+    "project_configuration": {
+     "schema_version": 6,
+     "kind": "thoughts-project",
+     "id": "new:empty",
+     "name": "Empty",
+     "source_folders": [],
+     "documents": [],
+     "rendering": {},
+     "document_names": {}
+    },
+    "review_kind": "knowledge"
+   },
+   {
+    "id": "new:reading",
+    "name": "Reading",
+    "revision": 1,
+    "source_folders": [
+     {
+      "project": "docs-reading-aaaaaa",
+      "folder": "docs-reading-aaaaaa"
+     },
+     {
+      "project": "docs-figures-bbbbbb",
+      "folder": "docs-figures-bbbbbb"
+     }
+    ],
+    "target": "",
+    "documents": [
+     {
+      "document_id": "4b172a33-3a10-4cb3-bf30-06f990df8dca",
+      "id": "docs-reading-aaaaaa/notes/a.md",
+      "included": true,
+      "published": true,
+      "name": "a",
+      "source_file": "docs-reading-aaaaaa/notes/a.md",
+      "source_project": "docs-reading-aaaaaa",
+      "filename": "reading-aaaaaa_a_b33a8099b012.pdf",
+      "sha256": "",
+      "start_page": 1,
+      "size_bytes": -1,
+      "pending_build": true,
+      "folder": "docs-reading-aaaaaa",
+      "relative_path": "notes/a.md",
+      "group": "notes",
+      "project_start_page": 1
+     },
+     {
+      "document_id": "f8c39860-569c-49e0-ba44-68a83ecda540",
+      "id": "docs-figures-bbbbbb/tex/source/b.tex",
+      "included": true,
+      "published": true,
+      "name": "b",
+      "source_file": "docs-figures-bbbbbb/tex/source/b.tex",
+      "source_project": "docs-figures-bbbbbb",
+      "filename": "figures-bbbbbb_b.pdf",
+      "sha256": "",
+      "start_page": 1,
+      "size_bytes": -1,
+      "pending_build": true,
+      "folder": "docs-figures-bbbbbb",
+      "relative_path": "b.tex",
+      "group": ".",
+      "project_start_page": 1
+     }
+    ],
+    "sources": [
+     {
+      "id": "docs-reading-aaaaaa",
+      "name": "docs-reading-aaaaaa",
+      "kind": "local",
+      "files": [
+       {
+        "id": "docs-reading-aaaaaa/notes/a.md",
+        "name": "a.md",
+        "relative_path": "notes/a.md",
+        "size_bytes": 4
+       }
+      ],
+      "size_bytes": 4,
+      "folder_id": "7e34af1c-8e81-481b-ab3c-6ec79c4e9507"
+     },
+     {
+      "id": "docs-figures-bbbbbb",
+      "name": "docs-figures-bbbbbb",
+      "kind": "local",
+      "files": [
+       {
+        "id": "docs-figures-bbbbbb/tex/source/b.tex",
+        "name": "b.tex",
+        "relative_path": "tex/source/b.tex",
+        "size_bytes": 54
+       }
+      ],
+      "size_bytes": 54,
+      "folder_id": "0a837eeb-9b60-4650-82d7-3d774106b4b7"
+     }
+    ],
+    "unpublished_documents": [],
+    "project_configuration": {
+     "schema_version": 6,
+     "kind": "thoughts-project",
+     "id": "new:reading",
+     "name": "Reading",
+     "source_folders": [
+      {
+       "folder_id": "7e34af1c-8e81-481b-ab3c-6ec79c4e9507",
+       "path": "docs-reading-aaaaaa",
+       "document_id": "46d2ed55-f812-46f0-995d-c91538b8745b"
+      },
+      {
+       "folder_id": "0a837eeb-9b60-4650-82d7-3d774106b4b7",
+       "path": "docs-figures-bbbbbb",
+       "document_id": "583c1622-97e6-474f-8a20-8f6a5ceaeaaa"
+      }
+     ],
+     "documents": [
+      {
+       "document_id": "4b172a33-3a10-4cb3-bf30-06f990df8dca",
+       "source": {
+        "folder_id": "7e34af1c-8e81-481b-ab3c-6ec79c4e9507",
+        "path": "notes/a.md"
+       },
+       "format": "markdown",
+       "included": true
+      },
+      {
+       "document_id": "f8c39860-569c-49e0-ba44-68a83ecda540",
+       "source": {
+        "folder_id": "0a837eeb-9b60-4650-82d7-3d774106b4b7",
+        "path": "tex/source/b.tex"
+       },
+       "format": "latex",
+       "included": true
+      }
+     ],
+     "rendering": {},
+     "document_names": {}
+    },
+    "review_kind": "knowledge"
+   }
+  ]
+ },
+ "after": {
+  "schema_version": 1,
+  "projects": [
+   {
+    "id": "new:empty",
+    "name": "Empty",
+    "revision": 2,
+    "source_folders": [
+     {
+      "project": "docs-empty-95770f",
+      "folder": "Empty"
+     }
+    ],
+    "target": "project_eda1259f5a6a4536d019144d.thoughts-project",
+    "documents": [
+     {
+      "id": "first.pdf",
+      "document_id": "1109af8e-1284-4c8a-9c4d-c55b8a64c8c9",
+      "filename": "first.pdf",
+      "sha256": "423899965a602a4639e28fd94a027c035840d06f7b2624ac14f6ac9e90c6dcd3",
+      "start_page": 1,
+      "size_bytes": 431,
+      "page_count": 1,
+      "name": "First",
+      "included": true,
+      "published": true,
+      "imported": true,
+      "attachment_filename": "first.pdf",
+      "managed_path": "docs-empty-95770f/first.pdf",
+      "project_start_page": 1
+     }
+    ],
+    "sources": [
+     {
+      "id": "docs-empty-95770f",
+      "name": "Empty",
+      "kind": "local",
+      "files": [
+       {
+        "id": "docs-empty-95770f/.ThoughtIgnore",
+        "name": ".ThoughtIgnore",
+        "relative_path": ".ThoughtIgnore",
+        "size_bytes": 712
+       },
+       {
+        "id": "docs-empty-95770f/first.pdf",
+        "name": "first.pdf",
+        "relative_path": "first.pdf",
+        "size_bytes": -1
+       }
+      ],
+      "size_bytes": 712,
+      "folder_id": "00b825ba-e90e-5018-aa87-ad5c3f8d98ce"
+     }
+    ],
+    "unpublished_documents": [],
+    "project_configuration": {
+     "schema_version": 6,
+     "kind": "thoughts-project",
+     "id": "new:empty",
+     "name": "Empty",
+     "source_folders": [
+      {
+       "folder_id": "00b825ba-e90e-5018-aa87-ad5c3f8d98ce",
+       "path": "docs-empty-95770f",
+       "document_id": "4cc438fe-3525-4151-bc04-df73b767fc1d"
+      }
+     ],
+     "documents": [
+      {
+       "document_id": "1109af8e-1284-4c8a-9c4d-c55b8a64c8c9",
+       "source": {
+        "folder_id": "00b825ba-e90e-5018-aa87-ad5c3f8d98ce",
+        "path": "first.pdf"
+       },
+       "format": "pdf",
+       "included": true
+      }
+     ],
+     "rendering": {
+      "1109af8e-1284-4c8a-9c4d-c55b8a64c8c9": {
+       "sha256": "423899965a602a4639e28fd94a027c035840d06f7b2624ac14f6ac9e90c6dcd3"
+      }
+     },
+     "document_names": {
+      "1109af8e-1284-4c8a-9c4d-c55b8a64c8c9": "First"
+     }
+    },
+    "page_count": 1,
+    "review_kind": "knowledge"
+   },
+   {
+    "id": "new:reading",
+    "name": "Reading",
+    "revision": 2,
+    "source_folders": [
+     {
+      "project": "docs-reading-aaaaaa",
+      "folder": "docs-reading-aaaaaa"
+     },
+     {
+      "project": "docs-figures-bbbbbb",
+      "folder": "docs-figures-bbbbbb"
+     }
+    ],
+    "target": "project_df3c4b8b7f5a64fefc61c130.thoughts-project",
+    "documents": [
+     {
+      "document_id": "4b172a33-3a10-4cb3-bf30-06f990df8dca",
+      "id": "docs-reading-aaaaaa/notes/a.md",
+      "included": true,
+      "published": true,
+      "name": "a",
+      "source_file": "docs-reading-aaaaaa/notes/a.md",
+      "source_project": "docs-reading-aaaaaa",
+      "filename": "reading-aaaaaa_a_b33a8099b012.pdf",
+      "sha256": "",
+      "start_page": 1,
+      "size_bytes": -1,
+      "pending_build": true,
+      "folder": "docs-reading-aaaaaa",
+      "relative_path": "notes/a.md",
+      "group": "notes",
+      "project_start_page": 1
+     },
+     {
+      "document_id": "f8c39860-569c-49e0-ba44-68a83ecda540",
+      "id": "docs-figures-bbbbbb/tex/source/b.tex",
+      "included": true,
+      "published": true,
+      "name": "b",
+      "source_file": "docs-figures-bbbbbb/tex/source/b.tex",
+      "source_project": "docs-figures-bbbbbb",
+      "filename": "figures-bbbbbb_b.pdf",
+      "sha256": "",
+      "start_page": 1,
+      "size_bytes": -1,
+      "pending_build": true,
+      "folder": "docs-figures-bbbbbb",
+      "relative_path": "b.tex",
+      "group": ".",
+      "project_start_page": 1
+     },
+     {
+      "id": "paper.pdf",
+      "document_id": "c96ef635-72e6-407d-9cdd-75983332b7f5",
+      "filename": "paper.pdf",
+      "sha256": "423899965a602a4639e28fd94a027c035840d06f7b2624ac14f6ac9e90c6dcd3",
+      "start_page": 1,
+      "size_bytes": 431,
+      "page_count": 1,
+      "name": "Paper",
+      "included": true,
+      "published": true,
+      "imported": true,
+      "attachment_filename": "paper.pdf",
+      "managed_path": "docs-reading-aaaaaa/paper.pdf",
+      "project_start_page": 1
+     }
+    ],
+    "sources": [
+     {
+      "id": "docs-reading-aaaaaa",
+      "name": "docs-reading-aaaaaa",
+      "kind": "local",
+      "files": [
+       {
+        "id": "docs-reading-aaaaaa/notes/a.md",
+        "name": "a.md",
+        "relative_path": "notes/a.md",
+        "size_bytes": 4
+       },
+       {
+        "id": "docs-reading-aaaaaa/paper.pdf",
+        "name": "paper.pdf",
+        "relative_path": "paper.pdf",
+        "size_bytes": -1
+       }
+      ],
+      "size_bytes": 4,
+      "folder_id": "7e34af1c-8e81-481b-ab3c-6ec79c4e9507"
+     },
+     {
+      "id": "docs-figures-bbbbbb",
+      "name": "docs-figures-bbbbbb",
+      "kind": "local",
+      "files": [
+       {
+        "id": "docs-figures-bbbbbb/tex/source/b.tex",
+        "name": "b.tex",
+        "relative_path": "tex/source/b.tex",
+        "size_bytes": 54
+       }
+      ],
+      "size_bytes": 54,
+      "folder_id": "0a837eeb-9b60-4650-82d7-3d774106b4b7"
+     }
+    ],
+    "unpublished_documents": [],
+    "project_configuration": {
+     "schema_version": 6,
+     "kind": "thoughts-project",
+     "id": "new:reading",
+     "name": "Reading",
+     "source_folders": [
+      {
+       "folder_id": "7e34af1c-8e81-481b-ab3c-6ec79c4e9507",
+       "path": "docs-reading-aaaaaa",
+       "document_id": "46d2ed55-f812-46f0-995d-c91538b8745b"
+      },
+      {
+       "folder_id": "0a837eeb-9b60-4650-82d7-3d774106b4b7",
+       "path": "docs-figures-bbbbbb",
+       "document_id": "583c1622-97e6-474f-8a20-8f6a5ceaeaaa"
+      }
+     ],
+     "documents": [
+      {
+       "document_id": "4b172a33-3a10-4cb3-bf30-06f990df8dca",
+       "source": {
+        "folder_id": "7e34af1c-8e81-481b-ab3c-6ec79c4e9507",
+        "path": "notes/a.md"
+       },
+       "format": "markdown",
+       "included": true
+      },
+      {
+       "document_id": "f8c39860-569c-49e0-ba44-68a83ecda540",
+       "source": {
+        "folder_id": "0a837eeb-9b60-4650-82d7-3d774106b4b7",
+        "path": "tex/source/b.tex"
+       },
+       "format": "latex",
+       "included": true
+      },
+      {
+       "document_id": "c96ef635-72e6-407d-9cdd-75983332b7f5",
+       "source": {
+        "folder_id": "7e34af1c-8e81-481b-ab3c-6ec79c4e9507",
+        "path": "paper.pdf"
+       },
+       "format": "pdf",
+       "included": true
+      }
+     ],
+     "rendering": {
+      "c96ef635-72e6-407d-9cdd-75983332b7f5": {
+       "sha256": "423899965a602a4639e28fd94a027c035840d06f7b2624ac14f6ac9e90c6dcd3"
+      }
+     },
+     "document_names": {
+      "c96ef635-72e6-407d-9cdd-75983332b7f5": "Paper"
+     }
+    },
+    "page_count": 1,
+    "review_kind": "knowledge"
+   }
+  ]
+ }
+}

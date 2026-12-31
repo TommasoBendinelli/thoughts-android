@@ -58,6 +58,7 @@ class App : Application() {
             ThoughtsLocalStore.install(this)
             com.gitlab.mudlej.MjPdfReader.data.sync.DefaultFolderMigration.install(this)
             com.gitlab.mudlej.MjPdfReader.data.sync.SourceFolderNamesMigration.install(this)
+            com.gitlab.mudlej.MjPdfReader.data.sync.DefaultFolderMoveMigration.install(this)
             com.shockwave.pdfium.PdfiumCore.setRemoteDocumentResolver { filename ->
                 com.gitlab.mudlej.MjPdfReader.ui.links.installedRemotePdf(ThoughtsLocalStore.currentPdfs(), filename)
             }
@@ -98,6 +99,9 @@ class App : Application() {
                     }
                     runCatching {
                         runBlocking { com.gitlab.mudlej.MjPdfReader.data.sync.FedoraRepository.resumeInterruptedSourceFolderNamesMigration(this@App) }
+                    }
+                    runCatching {
+                        runBlocking { com.gitlab.mudlej.MjPdfReader.data.sync.FedoraRepository.resumeInterruptedDefaultFolderMoves(this@App) }
                     }
                     sourceQueue.recoverDeliveredRequests()
                     com.gitlab.mudlej.MjPdfReader.ui.source.ProposalReviewJournal.cleanLegacyJournals(

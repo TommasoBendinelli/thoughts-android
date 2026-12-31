@@ -231,6 +231,7 @@ class ReviewCardMergeClient(
             connection.readTimeout = 60_000
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Authorization", "Bearer ${server.token}")
+            com.gitlab.mudlej.MjPdfReader.data.sync.TokenConnections.reportCapabilities(connection)
             connection.setRequestProperty("Accept", "application/json")
             if (body != null) {
                 connection.doOutput = true

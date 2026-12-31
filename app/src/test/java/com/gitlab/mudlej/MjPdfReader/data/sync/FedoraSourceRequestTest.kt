@@ -360,4 +360,25 @@ class FedoraSourceRequestTest {
         const val SOURCE_PATH = "docs-template/tex/source/notes_system.tex"
         val RESOLUTION_ID = "e".repeat(64)
     }
+
+    /** After a rollback the server lacks the version an edit was made on, which this phone had synchronized. */
+    @Test fun aBaseTheServerLostIsUploadedOnce() {
+        val calls = mutableListOf<String>()
+        fun send(missing: Boolean, vararg answers: Int): Result<String> = runCatching {
+            val left = answers.toMutableList()
+            calls.clear()
+            applyWithBase({ missing }, { calls += "upload" }) {
+                calls += "apply"
+                left.removeAt(0).let { if (it == 200) "applied" else throw org.tbend.thoughts.sdk.ServerException(it, "{}") }
+            }
+        }
+        assertEquals("applied", send(true, 409, 200).getOrThrow())
+        assertEquals(listOf("apply", "upload", "apply"), calls)
+        assertEquals("applied", send(true, 200).getOrThrow())
+        assertEquals(listOf("apply"), calls)
+        for ((missing, answers) in listOf(false to intArrayOf(409), true to intArrayOf(422), true to intArrayOf(409, 409))) {
+            assertTrue(send(missing, *answers).isFailure)
+            assertEquals(answers.size, calls.count { it == "apply" })
+        }
+    }
 }

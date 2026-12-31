@@ -108,6 +108,7 @@ class ReviewDraftsClient(
             connection.readTimeout = readTimeout
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Authorization", "Bearer ${server.token}")
+            com.gitlab.mudlej.MjPdfReader.data.sync.TokenConnections.reportCapabilities(connection)
             connection.setRequestProperty("Accept", "application/json")
             val bytes = body?.toByteArray(StandardCharsets.UTF_8)
             if (bytes != null) {

@@ -6,6 +6,8 @@ import com.gitlab.mudlej.MjPdfReader.data.review.ReviewCard
 import com.gitlab.mudlej.MjPdfReader.data.review.ReviewBrowserCard
 import com.gitlab.mudlej.MjPdfReader.data.source.OfflineBundlePdf
 import com.gitlab.mudlej.MjPdfReader.data.source.SourceOwner
+import com.gitlab.mudlej.MjPdfReader.data.sync.connectedSourceProjects
+import com.gitlab.mudlej.MjPdfReader.data.sync.hasOneFolderKind
 import com.google.gson.JsonArray
 import java.io.File
 
@@ -38,6 +40,9 @@ internal class ReviewDocumentNames(
             filenames.distinct().forEach { getOrPut(it) { mutableListOf() }.add(name) }
         }
     }.mapValues { (_, names) -> names.distinct().joinToString("\n") }
+
+    /** The folders of version 6 Projects, where a document may lie anywhere (docs/one-folder-kind.md of the server). */
+    private val oneKindFolders = projects.map { it.asJsonObject }.filter(::hasOneFolderKind).flatMap(::connectedSourceProjects).toSet()
 
     fun projectName(card: ReviewCard): String = projectNames["${card.pdfStem}.pdf"].orEmpty()
 
@@ -85,8 +90,10 @@ internal class ReviewDocumentNames(
                 ?.let { return it.primarySourceFile?.let(::sourceName) ?: "Document ${it.startPage}" }
         }
         // Removed source documents still identify historical cards even without a current segment.
-        // A default-folder document lives anywhere in its folder, not under a source/ directory.
-        sources.filter { "/source/" in it || SourceOwner.of(it)?.let(SourceOwner::isDefaultFolder) == true }.takeIf { it.isNotEmpty() }
+        // A default-folder document lives anywhere in its folder, not under a source/ directory; so does a version 6 one.
+        sources.filter {
+            "/source/" in it || SourceOwner.of(it)?.let { owner -> SourceOwner.isDefaultFolder(owner) || owner in oneKindFolders } == true
+        }.takeIf { it.isNotEmpty() }
             ?.let { return it.map(::sourceName).distinct().joinToString("\n") }
         return displayNames[filename]?.takeIf(String::isNotBlank) ?: filename
     }

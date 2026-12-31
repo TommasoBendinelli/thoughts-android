@@ -32,11 +32,8 @@ object ThoughtsLocalStore {
     fun sourceReceipts(): File = File(root(), "source-receipts")
     fun sourceBundles(): File = File(root(), "source-bundles")
     fun currentPdfs(): File = File(root(), "current-pdfs")
-    /** Where PDF imports wait for their first Sync: the Project's default folder named [segment]. */
-    fun projectDocuments(projectId: String, segment: String = com.gitlab.mudlej.MjPdfReader.data.source.DefaultFolder.LEGACY): File =
-        File(root(), com.gitlab.mudlej.MjPdfReader.data.source.DefaultFolder.path(projectId, segment))
 
-    /** The private root holding [projectDocuments] folders, for the default-folder migration. */
+    /** The private root: PDF imports wait for their first Sync in its [stagedImportFolder]s. */
     internal fun privateRoot(): File = root()
     fun comments(): File = File(root(), "comments")
     fun linkOverrides(): File = File(root(), "link-overrides.json")

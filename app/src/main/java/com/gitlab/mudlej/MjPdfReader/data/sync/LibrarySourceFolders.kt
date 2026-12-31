@@ -37,25 +37,23 @@ internal fun librarySourceFolders(project: JsonObject): JsonArray {
                     })
                 }
             }
-            if (isDefault) {
-                // Locally created Projects and PDF imports are visible before their first Sync.
-                fun include(relative: String, metadata: JsonObject? = null) {
-                    val id = prefix + relative
-                    files.putIfAbsent(id, JsonObject().apply {
-                        addProperty("id", id); addProperty("name", relative.substringAfterLast('/'))
-                        addProperty("relative_path", relative)
-                        addProperty("size_bytes", metadata?.get("size_bytes")?.asLong ?: -1L)
-                        metadata?.get("local_path")?.let { add("local_path", it) }
-                    })
-                }
-                include("thoughts-project.json")
-                for (raw in configuration.getAsJsonArray("documents")) {
-                    val document = raw.asJsonObject
-                    val source = document.getAsJsonObject("source")
-                    if (document.get("format")?.asString == "pdf" && source.get("folder_id") == folder.get("folder_id")) {
-                        include(source.get("path").asString,
-                            documents.firstOrNull { it.get("document_id") == document.get("document_id") })
-                    }
+            // Locally created Projects and PDF imports are visible before their first Sync.
+            fun include(relative: String, metadata: JsonObject? = null) {
+                val id = prefix + relative
+                files.putIfAbsent(id, JsonObject().apply {
+                    addProperty("id", id); addProperty("name", relative.substringAfterLast('/'))
+                    addProperty("relative_path", relative)
+                    addProperty("size_bytes", metadata?.get("size_bytes")?.asLong ?: -1L)
+                    metadata?.get("local_path")?.let { add("local_path", it) }
+                })
+            }
+            if (isDefault) include("thoughts-project.json")
+            for (raw in configuration.getAsJsonArray("documents")) {
+                val document = raw.asJsonObject
+                val source = document.getAsJsonObject("source")
+                if (document.get("format")?.asString == "pdf" && source.get("folder_id") == folder.get("folder_id")) {
+                    include(source.get("path").asString,
+                        documents.firstOrNull { it.get("document_id") == document.get("document_id") })
                 }
             }
             location.add("files", JsonArray().apply { files.values.forEach(::add) })

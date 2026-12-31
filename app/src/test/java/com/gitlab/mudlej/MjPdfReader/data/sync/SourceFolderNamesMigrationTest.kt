@@ -25,7 +25,7 @@ import java.sql.Connection
 import java.sql.DriverManager
 
 /** The SQL the migration runs, on a real SQLite over JDBC with the app's exported Room schema. */
-private class JdbcSourceFolderSql(val connection: Connection) : DefaultFolderSql {
+internal class JdbcSourceFolderSql(val connection: Connection) : DefaultFolderSql {
     override fun <T> transaction(block: () -> T): T {
         connection.autoCommit = false
         try { return block().also { connection.commit() } }
@@ -47,6 +47,17 @@ private class JdbcSourceFolderSql(val connection: Connection) : DefaultFolderSql
 
     fun exec(sql: String, vararg args: Any?) { update(sql, arrayOf(*args)) }
     fun one(sql: String, vararg args: Any?): Any? = query(sql, arrayOf(*args)).singleOrNull()?.get(0)
+
+    companion object {
+        fun inMemory() = JdbcSourceFolderSql(DriverManager.getConnection("jdbc:sqlite::memory:")).apply {
+            val schema = JsonParser.parseString(File("schemas/com.gitlab.mudlej.MjPdfReader.data.AppDatabase/35.json").readText())
+                .asJsonObject.getAsJsonObject("database")
+            for (entity in schema.getAsJsonArray("entities")) {
+                val value = entity.asJsonObject
+                exec(value.get("createSql").asString.replace("\${TABLE_NAME}", value.get("tableName").asString))
+            }
+        }
+    }
 }
 
 class SourceFolderNamesMigrationTest {
@@ -79,13 +90,7 @@ class SourceFolderNamesMigrationTest {
         working = File(root, "Documents/Thoughts Sources")
         staging = File(files, "thoughts")
         projectState = File(root, "no-backup/thoughts-sync/projects/state.json")
-        sql = JdbcSourceFolderSql(DriverManager.getConnection("jdbc:sqlite::memory:"))
-        val schema = JsonParser.parseString(File("schemas/com.gitlab.mudlej.MjPdfReader.data.AppDatabase/35.json").readText())
-            .asJsonObject.getAsJsonObject("database")
-        for (entity in schema.getAsJsonArray("entities")) {
-            val value = entity.asJsonObject
-            sql.exec(value.get("createSql").asString.replace("\${TABLE_NAME}", value.get("tableName").asString))
-        }
+        sql = JdbcSourceFolderSql.inMemory()
     }
 
     @After fun tearDown() {

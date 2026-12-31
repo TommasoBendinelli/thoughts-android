@@ -7,6 +7,7 @@ import com.google.gson.JsonObject
 import java.io.File
 import com.gitlab.mudlej.MjPdfReader.data.source.DefaultFolder
 import com.gitlab.mudlej.MjPdfReader.data.sync.defaultSourceFolder
+import com.gitlab.mudlej.MjPdfReader.data.sync.projectDirectory
 
 /**
  * Where the reader is in a document: 1-based page and page count (0 when unknown), the selected
@@ -76,10 +77,10 @@ internal fun readerProjectDocument(
 /**
  * The desktop's project settings path (ProjectConfiguration::path), relative to the Library folder:
  * the manifest in the Project's default folder as its catalogue entry names it (Rule 2 of the
- * default-folder rename), else in the folder named [segment].
+ * default-folder rename), else in the folder named [segment]; a version 6 manifest is in no folder.
  */
 internal fun agentProjectConfigurationPath(project: JsonObject, segment: String = DefaultFolder.LEGACY): String =
-    defaultSourceFolder(project, segment) + "/thoughts-project.json"
+    (defaultSourceFolder(project, segment) ?: projectDirectory(project.get("id").asString)) + "/thoughts-project.json"
 
 internal fun agentProjectConfigurationPath(projectId: String, segment: String = DefaultFolder.LEGACY): String =
     DefaultFolder.path(projectId, segment) + "/thoughts-project.json"
